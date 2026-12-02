@@ -1,0 +1,131 @@
+name: build-windows
+
+on:
+  push:
+    branches:
+      - "main"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Syntax check
+        run: python -m compileall -q app tests
+
+      - name: Build Shotmill.exe
+        shell: pwsh
+        run: .\scripts\build.ps1
+
+      - name: Self-test
+        shell: pwsh
+        continue-on-error: true
+        run: python tests\run_selftest.py dist\Shotmill.exe
+
+      - name: Compute SHA-256 (unsigned)
+        id: sha-unsigned
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist\Shotmill.exe -Algorithm SHA256).Hash
+          "$hash  Shotmill.exe" | Out-File -FilePath dist\SHA256SUMS.txt -Encoding utf8
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Pack unsigned program
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        shell: pwsh
+        run: Compress-Archive -Path dist\Shotmill.exe -DestinationPath dist\Shotmill.zip
+
+      - name: Upload unsigned artifact
+        id: upload-unsigned
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-shotmill
+          path: dist/Shotmill.zip
+
+      - name: Sign Shotmill.exe (SignPath)
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG }}'
+          signing-policy-slug: '${{ vars.SIGNPATH_POLICY_SLUG }}'
+          github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: 'signed'
+
+      - name: Unpack signed program
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        shell: pwsh
+        run: Expand-Archive -Path signed\Shotmill.zip -DestinationPath signed -Force
+
+      - name: Compute SHA-256 (signed)
+        id: sha-signed
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash signed\Shotmill.exe -Algorithm SHA256).Hash
+          "$hash  Shotmill.exe" | Out-File -FilePath signed\SHA256SUMS.txt -Encoding utf8
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+
+      - name: Upload release (unsigned)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_PROJECT_SLUG == '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Shotmill.exe
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          body: |
+            Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
+
+            SHA-256 of `Shotmill.exe`:
+            ```
+            ${{ steps.sha-unsigned.outputs.hash }}
+            ```
+
+            The build is produced automatically from the sources in this repository.
+            To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
+
+            This executable is unsigned.
+          generate_release_notes: false
+
+      - name: Upload release (signed)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            signed/Shotmill.exe
+            signed/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          body: |
+            Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
+
+            SHA-256 of `Shotmill.exe`:
+            ```
+            ${{ steps.sha-signed.outputs.hash }}
+            ```
+
+            The build is produced automatically from the sources in this repository
+            and signed with a SignPath Foundation certificate.
+            To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
+          generate_release_notes: false
