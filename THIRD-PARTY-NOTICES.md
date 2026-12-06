@@ -12,7 +12,6 @@ Shotmill is distributed under [GNU GPL v3](LICENSE). The components below retain
 | [SoundCard](https://github.com/bastibe/SoundCard) | 0.4.6 | BSD-3-Clause | System audio and microphone |
 | [cffi](https://github.com/python-cffi/cffi) | 2.1.1 | MIT-0 | Dependency of SoundCard |
 | [pycparser](https://github.com/eliben/pycparser) | 3.12 | BSD-3-Clause | Dependency of cffi |
-| [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | 0.8.1 | BSD-2-Clause (Python wrapper) | Bundles FFmpeg |
 | [pynput](https://github.com/moses-palmer/pynput) | 1.8.2 | LGPL-3.0 | Global shortcuts |
 | [pystray](https://github.com/moses-palmer/pystray) | 0.19.5 | LGPL-3.0 | System tray |
 | [six](https://github.com/benjaminp/six) | 1.17.0 | MIT | Dependency of pynput and pystray |
@@ -26,10 +25,15 @@ Shotmill is distributed under [GNU GPL v3](LICENSE). The components below retain
 | Component | Version | License | Use |
 |---|---|---|---|
 | [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) | 0.5.6 | MIT | Audio tests, not bundled |
+| [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | 0.8.1 | BSD-2-Clause; its FFmpeg binary is GPL | FFmpeg when running from source, not bundled |
 
-## FFmpeg
+## FFmpeg and x264
 
-The executable bundles the Windows FFmpeg binary shipped in the `imageio-ffmpeg` 0.8.1 package: FFmpeg 9.0.2, `essentials_build` from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/). It is a static build configured with `--enable-gpl --enable-version3`, so the binary is licensed under GNU GPL v3. Besides FFmpeg itself it statically links third-party libraries, among them x264, x265, Xvid, libaom, libvpx, LAME, Opus, Vorbis, Speex, Theora, opencore-amr, VisualOn AMR-WB, rubberband, libass, FreeType, HarfBuzz, fribidi, fontconfig, cairo, GnuTLS, libxml2, libssh, libsrt, ZeroMQ, zimg, vid.stab, libvmaf, OpenJPEG, libwebp, SDL2 and OpenAL Soft. Run the bundled binary with `-version` for the exact configuration.
+The executable bundles `ffmpeg.exe` built from source by [scripts/build_ffmpeg.sh](scripts/build_ffmpeg.sh):
 
-- FFmpeg source: [ffmpeg-9.0.2.tar.xz](https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz)
-- Build information and component list: [gyan.dev FFmpeg builds](https://www.gyan.dev/ffmpeg/builds/)
+| Component | Version | License |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) | 9.0.3 | GPL-2.0-or-later (built with `--enable-gpl`) |
+| [x264](https://www.videolan.org/developers/x264.html) | `stable` branch, commit pinned in the script | GPL-2.0-or-later |
+
+The build is static and includes only the formats, codecs and filters Shotmill uses. It is compiled with MinGW-w64, whose runtime libraries are linked under their permissive licenses and the GCC Runtime Library Exception. The script pins the exact source commits. The corresponding source code of FFmpeg and x264 is attached to every release as `.tar.xz` archives, together with the build script and `BUILDINFO.txt`, which records the commits, compiler and configuration.

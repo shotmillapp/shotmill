@@ -25,19 +25,10 @@ from typing import List, Optional, Tuple
 import numpy as np
 from PIL import Image
 
-try:
-    import imageio_ffmpeg
-except Exception:
-    imageio_ffmpeg = None
-
 from .audio import AudioRecorder
 from .capture import Rect, ScreenCapture
-from .process import hidden_popen, hidden_run, patch_imageio_ffmpeg
-
-if imageio_ffmpeg:
-    patch_imageio_ffmpeg()
-
-FFMPEG = imageio_ffmpeg.get_ffmpeg_exe() if imageio_ffmpeg else "ffmpeg"
+from .ffmpeg import FFMPEG
+from .process import hidden_popen, hidden_run
 
 __all__ = ["Recorder", "hidden_popen", "FFMPEG", "audio_filter"]
 

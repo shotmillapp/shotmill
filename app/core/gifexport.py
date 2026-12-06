@@ -26,7 +26,8 @@ from typing import Callable, Optional, Tuple
 from PIL import Image
 
 from .capture import ScreenCapture
-from .process import hidden_popen, hidden_run, patch_imageio_ffmpeg
+from .ffmpeg import FFMPEG
+from .process import hidden_popen, hidden_run
 
 Rect = Tuple[int, int, int, int]
 
@@ -144,10 +145,7 @@ class _FfmpegWriter:
         return target
 
     def _start(self) -> None:
-        import imageio_ffmpeg
-
-        patch_imageio_ffmpeg()
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        exe = FFMPEG
         palette = self._palette_file(self._seed)
 
         self._errfile = tempfile.TemporaryFile()
@@ -292,10 +290,7 @@ def ffmpeg_gif_available() -> bool:
     if _FFMPEG_GIF_OK is None:
         _FFMPEG_GIF_OK = False
         try:
-            import imageio_ffmpeg
-
-            patch_imageio_ffmpeg()
-            exe = imageio_ffmpeg.get_ffmpeg_exe()
+            exe = FFMPEG
             with tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / "probe.gif"
                 vf = ("split[a][b];[a]palettegen=max_colors=16[p];[b][p]paletteuse")

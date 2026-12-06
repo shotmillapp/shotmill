@@ -13,7 +13,45 @@ permissions:
   contents: read
 
 jobs:
+  ffmpeg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore FFmpeg build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: ffmpeg-${{ hashFiles('scripts/build_ffmpeg.sh') }}
+
+      - name: Install toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 nasm pkg-config make xz-utils
+
+      - name: Build FFmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/build_ffmpeg.sh
+
+      - name: Upload FFmpeg
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg
+          path: vendor/ffmpeg
+          if-no-files-found: error
+
+      - name: Upload FFmpeg sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-sources
+          path: vendor/sources
+          if-no-files-found: error
+
   build:
+    needs: ffmpeg
     runs-on: windows-latest
     permissions:
       contents: read
@@ -40,6 +78,15 @@ jobs:
 
       - name: Syntax check
         run: python -m compileall -q app tests
+
+      - name: Download FFmpeg
+        uses: actions/download-artifact@v7
+        with:
+          name: ffmpeg
+          path: vendor/ffmpeg
+
+      - name: Check FFmpeg
+        run: python tests/check_ffmpeg.py vendor/ffmpeg/ffmpeg.exe
 
       - name: Build Shotmill.exe
         shell: pwsh
@@ -123,7 +170,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [ffmpeg, build]
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
@@ -135,6 +182,12 @@ jobs:
           name: Shotmill
           path: out
 
+      - name: Download FFmpeg sources
+        uses: actions/download-artifact@v7
+        with:
+          name: ffmpeg-sources
+          path: sources
+
       - name: Upload release (unsigned)
         if: ${{ needs.build.outputs.signed != 'true' }}
         uses: softprops/action-gh-release@v2
@@ -142,6 +195,7 @@ jobs:
           files: |
             out/Shotmill.exe
             out/SHA256SUMS.txt
+            sources/*
           fail_on_unmatched_files: true
           body: |
             Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
@@ -152,6 +206,7 @@ jobs:
             ```
 
             The build is produced automatically from the sources in this repository.
+            The source code of the bundled FFmpeg and x264 is attached to this release.
             To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
 
             This executable is unsigned.
@@ -164,6 +219,7 @@ jobs:
           files: |
             out/Shotmill.exe
             out/SHA256SUMS.txt
+            sources/*
           fail_on_unmatched_files: true
           body: |
             Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
@@ -175,5 +231,6 @@ jobs:
 
             The build is produced automatically from the sources in this repository
             and signed with a SignPath Foundation certificate.
+            The source code of the bundled FFmpeg and x264 is attached to this release.
             To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
           generate_release_notes: false
