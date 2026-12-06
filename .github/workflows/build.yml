@@ -292,7 +292,7 @@ jobs:
 
             - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
             - `Shotmill.exe` is the portable program: run it from any folder.
-            - With Python 3.13 or later: `py -m pip install git+https://github.com/shotmillapp/shotmill@${{ github.ref_name }}`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
+            - With Python 3.13 or later: `py -m pip install shotmill`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
 
             SHA-256:
             ```
@@ -322,7 +322,7 @@ jobs:
 
             - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
             - `Shotmill.exe` is the portable program: run it from any folder.
-            - With Python 3.13 or later: `py -m pip install git+https://github.com/shotmillapp/shotmill@${{ github.ref_name }}`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
+            - With Python 3.13 or later: `py -m pip install shotmill`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
 
             SHA-256:
             ```
@@ -334,3 +334,26 @@ jobs:
             The source code of the bundled FFmpeg, x264 and zlib is attached to this release.
             To verify a file: `Get-FileHash Shotmill-Setup.exe -Algorithm SHA256`.
           generate_release_notes: false
+
+  pypi:
+    # PyPI trusted publishing: the shotmill project on PyPI trusts this
+    # workflow and environment, so no token is stored in the repository.
+    needs: release
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/shotmill/
+    permissions:
+      id-token: write
+    steps:
+      - name: Download Python package
+        uses: actions/download-artifact@v7
+        with:
+          name: python-package
+          path: pkg
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: pkg/

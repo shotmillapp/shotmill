@@ -18,9 +18,11 @@ Open Shotmill from the system tray. Press `Print Screen` for a screenshot or `Ct
 Needs Python 3.13 or later from [python.org](https://www.python.org/downloads/windows/) with Tcl/Tk, which the installer includes by default.
 
 ```powershell
-py -m pip install git+https://github.com/shotmillapp/shotmill.git
+py -m pip install shotmill
 py -m shotmill
 ```
+
+To install the latest code from GitHub instead, use `py -m pip install git+https://github.com/shotmillapp/shotmill.git`.
 
 The first start adds Shotmill to the Start menu; after that, start it from there. **Start with Windows** in Settings works the same as in the installed program. This version uses the FFmpeg binary of the `imageio-ffmpeg` package.
 
