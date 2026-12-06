@@ -18,7 +18,7 @@ VSVersionInfo(
            StringStruct('FileDescription', 'Shotmill - local screenshot and screen recorder'),
            StringStruct('FileVersion', '1.0.0'),
            StringStruct('InternalName', 'Shotmill'),
-           StringStruct('LegalCopyright', 'Copyright (C) 2026 Shotmill contributors. GPL-3.0-only'),
+           StringStruct('LegalCopyright', 'Copyright (C) 2026 Shotmill contributors. GPL-3.0-or-later'),
            StringStruct('OriginalFilename', 'Shotmill.exe'),
            StringStruct('ProductName', 'Shotmill'),
            StringStruct('ProductVersion', '1.0.0')])

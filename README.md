@@ -2,9 +2,16 @@
 
 Offline screenshot, GIF and screen recorder for Windows. Capture a region, annotate it and copy or save the image. Record MP4 with system audio or a microphone.
 
-**[Download Shotmill.exe for Windows x64](https://github.com/shotmillapp/shotmill/releases/latest/download/Shotmill.exe)**
+## Install
 
-Run the executable and open Shotmill from the system tray. Press `Print Screen` for a screenshot or `Ctrl+Shift+R` for recording. Shortcuts and output folders are configurable in Settings.
+Windows 10/11 x64.
+
+- **[Shotmill-Setup.exe](https://github.com/shotmillapp/shotmill/releases/latest/download/Shotmill-Setup.exe)** installs Shotmill for the current user without administrator rights. It adds Shotmill to the Start menu and Installed apps and can start it with Windows. Remove it in Settings > Apps > Installed apps.
+- **[Shotmill.exe](https://github.com/shotmillapp/shotmill/releases/latest/download/Shotmill.exe)** is the portable program. Run it from any folder; nothing is installed.
+
+The files are unsigned, so Windows SmartScreen may warn about an unknown publisher. Each release lists SHA-256 checksums.
+
+Open Shotmill from the system tray. Press `Print Screen` for a screenshot or `Ctrl+Shift+R` for recording. Shortcuts, output folders and **Start with Windows** are in Settings.
 
 ## Run from source
 
@@ -30,4 +37,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 python tests\run_hidden.py tests\test_arrow.py
 ```
 
-The build produces `dist\Shotmill.exe`. For a local test build without the minimal FFmpeg, pass `-AllowImageioFFmpeg` to `build.ps1`. Do not distribute such a build. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).
+The build produces `dist\Shotmill.exe`. To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=1.0.0 installer\shotmill.iss`, which writes `out\Shotmill-Setup.exe`. For a local test build without the minimal FFmpeg, pass `-AllowImageioFFmpeg` to `build.ps1`. Do not distribute such a build. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).

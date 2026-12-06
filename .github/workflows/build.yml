@@ -58,7 +58,7 @@ jobs:
       actions: read
     outputs:
       signed: ${{ steps.final.outputs.signed }}
-      hash: ${{ steps.final.outputs.hash }}
+      sums: ${{ steps.sums.outputs.sums }}
     env:
       # Sign only when SignPath is configured, never for pull requests.
       SIGN: ${{ vars.SIGNPATH_PROJECT_SLUG != '' && github.event_name != 'pull_request' }}
@@ -154,17 +154,52 @@ jobs:
           $src = if ($signed) { 'signed\Shotmill.exe' } else { 'dist\Shotmill.exe' }
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item $src out\Shotmill.exe
-          $hash = (Get-FileHash out\Shotmill.exe -Algorithm SHA256).Hash
-          "$hash  Shotmill.exe" | Out-File -FilePath out\SHA256SUMS.txt -Encoding utf8
-          Write-Output "SHA-256: $hash"
-          "hash=$hash" >> $env:GITHUB_OUTPUT
           "signed=$($signed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco failed with exit code $LASTEXITCODE" }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          Write-Output "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion)"
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build Shotmill-Setup.exe
+        shell: pwsh
+        run: |
+          $version = python -c "import sys; sys.path.insert(0, 'app'); from core.install import APP_VERSION; print(APP_VERSION)"
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match the program version $version"
+          }
+          & $env:ISCC /Qp "/DAppVersion=$version" "/DSourceExe=$PWD\out\Shotmill.exe" "/DOutputDir=$PWD\out" installer\shotmill.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      - name: Test installer
+        shell: pwsh
+        timeout-minutes: 5
+        run: .\tests\test_setup.ps1 -Setup out\Shotmill-Setup.exe -Exe out\Shotmill.exe
+
+      - name: Checksums
+        id: sums
+        shell: pwsh
+        run: |
+          $lines = foreach ($name in 'Shotmill-Setup.exe', 'Shotmill.exe') {
+            "$((Get-FileHash "out\$name" -Algorithm SHA256).Hash)  $name"
+          }
+          $lines | Out-File -FilePath out\SHA256SUMS.txt -Encoding utf8
+          $lines | Write-Output
+          "sums<<EOF`n$($lines -join "`n")`nEOF" >> $env:GITHUB_OUTPUT
 
       - name: Upload program
         uses: actions/upload-artifact@v7
         with:
           name: Shotmill
           path: |
+            out/Shotmill-Setup.exe
             out/Shotmill.exe
             out/SHA256SUMS.txt
           if-no-files-found: error
@@ -193,6 +228,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            out/Shotmill-Setup.exe
             out/Shotmill.exe
             out/SHA256SUMS.txt
             sources/*
@@ -200,16 +236,19 @@ jobs:
           body: |
             Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
 
-            SHA-256 of `Shotmill.exe`:
+            - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
+            - `Shotmill.exe` is the portable program: run it from any folder.
+
+            SHA-256:
             ```
-            ${{ needs.build.outputs.hash }}
+            ${{ needs.build.outputs.sums }}
             ```
 
             The build is produced automatically from the sources in this repository.
             The source code of the bundled FFmpeg, x264 and zlib is attached to this release.
-            To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
+            To verify a file: `Get-FileHash Shotmill-Setup.exe -Algorithm SHA256`.
 
-            This executable is unsigned.
+            The files are unsigned.
           generate_release_notes: false
 
       - name: Upload release (signed)
@@ -217,6 +256,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            out/Shotmill-Setup.exe
             out/Shotmill.exe
             out/SHA256SUMS.txt
             sources/*
@@ -224,13 +264,16 @@ jobs:
           body: |
             Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
 
-            SHA-256 of `Shotmill.exe`:
+            - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
+            - `Shotmill.exe` is the portable program: run it from any folder.
+
+            SHA-256:
             ```
-            ${{ needs.build.outputs.hash }}
+            ${{ needs.build.outputs.sums }}
             ```
 
-            The build is produced automatically from the sources in this repository
-            and signed with a SignPath Foundation certificate.
+            The build is produced automatically from the sources in this repository.
+            `Shotmill.exe` is signed with a SignPath Foundation certificate; the installer is not.
             The source code of the bundled FFmpeg, x264 and zlib is attached to this release.
-            To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
+            To verify a file: `Get-FileHash Shotmill-Setup.exe -Algorithm SHA256`.
           generate_release_notes: false
