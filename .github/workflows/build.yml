@@ -6,14 +6,24 @@ on:
       - "main"
     tags:
       - "v*"
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      signed: ${{ steps.final.outputs.signed }}
+      hash: ${{ steps.final.outputs.hash }}
+    env:
+      # Sign only when SignPath is configured, never for pull requests.
+      SIGN: ${{ vars.SIGNPATH_PROJECT_SLUG != '' && github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,29 +52,21 @@ jobs:
         timeout-minutes: 10
         run: python tests\run_selftest.py dist\Shotmill.exe
 
-      - name: Compute SHA-256 (unsigned)
-        id: sha-unsigned
-        shell: pwsh
-        run: |
-          $hash = (Get-FileHash dist\Shotmill.exe -Algorithm SHA256).Hash
-          "$hash  Shotmill.exe" | Out-File -FilePath dist\SHA256SUMS.txt -Encoding utf8
-          "hash=$hash" >> $env:GITHUB_OUTPUT
-
       - name: Pack unsigned program
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ env.SIGN == 'true' }}
         shell: pwsh
         run: Compress-Archive -Path dist\Shotmill.exe -DestinationPath dist\Shotmill.zip
 
       - name: Upload unsigned artifact
         id: upload-unsigned
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ env.SIGN == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: unsigned-shotmill
           path: dist/Shotmill.zip
 
       - name: Sign Shotmill.exe (SignPath)
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ env.SIGN == 'true' }}
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
@@ -76,12 +78,12 @@ jobs:
           output-artifact-directory: 'signed'
 
       - name: Unpack signed program
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ env.SIGN == 'true' }}
         shell: pwsh
         run: Expand-Archive -Path signed\Shotmill.zip -DestinationPath signed -Force
 
       - name: Verify signature
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ env.SIGN == 'true' }}
         shell: pwsh
         run: |
           $sig = Get-AuthenticodeSignature signed\Shotmill.exe
@@ -91,35 +93,62 @@ jobs:
           Write-Output "Timestamp authority: $($sig.TimeStamperCertificate.Subject)"
 
       - name: Self-test (signed)
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ env.SIGN == 'true' }}
         shell: pwsh
         continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         timeout-minutes: 10
         run: python tests\run_selftest.py signed\Shotmill.exe
 
-      - name: Compute SHA-256 (signed)
-        id: sha-signed
-        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+      - name: Collect final program
+        id: final
         shell: pwsh
         run: |
-          $hash = (Get-FileHash signed\Shotmill.exe -Algorithm SHA256).Hash
-          "$hash  Shotmill.exe" | Out-File -FilePath signed\SHA256SUMS.txt -Encoding utf8
+          $signed = $env:SIGN -eq 'true'
+          $src = if ($signed) { 'signed\Shotmill.exe' } else { 'dist\Shotmill.exe' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $src out\Shotmill.exe
+          $hash = (Get-FileHash out\Shotmill.exe -Algorithm SHA256).Hash
+          "$hash  Shotmill.exe" | Out-File -FilePath out\SHA256SUMS.txt -Encoding utf8
+          Write-Output "SHA-256: $hash"
           "hash=$hash" >> $env:GITHUB_OUTPUT
+          "signed=$($signed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Upload program
+        uses: actions/upload-artifact@v7
+        with:
+          name: Shotmill
+          path: |
+            out/Shotmill.exe
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download program
+        uses: actions/download-artifact@v7
+        with:
+          name: Shotmill
+          path: out
 
       - name: Upload release (unsigned)
-        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_PROJECT_SLUG == '' }}
+        if: ${{ needs.build.outputs.signed != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/Shotmill.exe
-            dist/SHA256SUMS.txt
+            out/Shotmill.exe
+            out/SHA256SUMS.txt
           fail_on_unmatched_files: true
           body: |
             Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
 
             SHA-256 of `Shotmill.exe`:
             ```
-            ${{ steps.sha-unsigned.outputs.hash }}
+            ${{ needs.build.outputs.hash }}
             ```
 
             The build is produced automatically from the sources in this repository.
@@ -129,19 +158,19 @@ jobs:
           generate_release_notes: false
 
       - name: Upload release (signed)
-        if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_PROJECT_SLUG != '' }}
+        if: ${{ needs.build.outputs.signed == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            signed/Shotmill.exe
-            signed/SHA256SUMS.txt
+            out/Shotmill.exe
+            out/SHA256SUMS.txt
           fail_on_unmatched_files: true
           body: |
             Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
 
             SHA-256 of `Shotmill.exe`:
             ```
-            ${{ steps.sha-signed.outputs.hash }}
+            ${{ needs.build.outputs.hash }}
             ```
 
             The build is produced automatically from the sources in this repository
