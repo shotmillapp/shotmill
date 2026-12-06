@@ -16,7 +16,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 # Builds the minimal static ffmpeg.exe bundled with Shotmill: FFmpeg with
-# x264 and only the formats, codecs and filters Shotmill uses.
+# x264, zlib (for PNG) and only the formats, codecs and filters Shotmill uses.
 # Cross-compiles for Windows x64 on Linux with MinGW-w64.
 #
 # Requirements (Debian/Ubuntu): git make nasm pkg-config xz-utils mingw-w64
@@ -35,6 +35,11 @@ FFMPEG_COMMIT=76c070aa057b590b75343e848f8b98b03c496572
 X264_REPO=https://code.videolan.org/videolan/x264.git
 X264_REF=refs/heads/stable
 X264_COMMIT=b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+
+ZLIB_VERSION=1.3.2
+ZLIB_REPO=https://github.com/madler/zlib.git
+ZLIB_REF=refs/tags/v$ZLIB_VERSION
+ZLIB_COMMIT=da607da739fa6047df13e66a2af6b8bec7c2a498
 
 HOST=x86_64-w64-mingw32
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -77,6 +82,7 @@ FFMPEG_CONFIG=(
     --extra-ldflags="-L$PREFIX/lib -static"
     --enable-gpl
     --enable-libx264
+    --enable-zlib
     --enable-static
     --disable-shared
     --disable-autodetect
@@ -89,7 +95,7 @@ FFMPEG_CONFIG=(
     --disable-avdevice
     --disable-everything
     --enable-protocol=file,pipe,fd
-    --enable-demuxer=rawvideo,wav,mov,image2,png_pipe
+    --enable-demuxer=rawvideo,wav,mov,image2,image_png_pipe
     --enable-muxer=mp4,mov,gif,image2,wav,rawvideo,null
     --enable-decoder=rawvideo,pcm_s16le,png,h264,aac
     --enable-encoder=libx264,aac,gif,png,pcm_s16le,rawvideo
@@ -102,10 +108,21 @@ mkdir -p "$WORK" "$OUT" "$SOURCES"
 
 echo "=== Fetching sources"
 fetch x264 "$X264_REPO" "$X264_REF" "$X264_COMMIT"
+fetch zlib "$ZLIB_REPO" "$ZLIB_REF" "$ZLIB_COMMIT"
 fetch ffmpeg "$FFMPEG_REPO" "$FFMPEG_REF" "$FFMPEG_COMMIT"
 archive x264 "x264-${X264_COMMIT:0:10}"
+archive zlib "zlib-$ZLIB_VERSION"
 archive ffmpeg "ffmpeg-$FFMPEG_VERSION"
 cp "$0" "$SOURCES/build_ffmpeg.sh"
+
+echo "=== Building zlib"
+(
+    cd "$WORK/zlib"
+    make -f win32/Makefile.gcc PREFIX=$HOST- -j"$JOBS" libz.a
+    mkdir -p "$PREFIX/include" "$PREFIX/lib"
+    cp zlib.h zconf.h "$PREFIX/include/"
+    cp libz.a "$PREFIX/lib/"
+)
 
 echo "=== Building x264"
 (
@@ -121,6 +138,28 @@ echo "=== Building FFmpeg"
 (
     cd "$WORK/ffmpeg"
     PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" ./configure "${FFMPEG_CONFIG[@]}"
+    # configure only warns about unknown or unusable components, so check
+    # that everything Shotmill needs is actually enabled.
+    missing=()
+    grep -q '^#define CONFIG_ZLIB 1$' config.h || missing+=(zlib)
+    for option in "${FFMPEG_CONFIG[@]}"; do
+        case $option in
+            --enable-protocol=*|--enable-demuxer=*|--enable-muxer=*|\
+            --enable-decoder=*|--enable-encoder=*|--enable-parser=*|--enable-filter=*)
+                type=${option#--enable-}
+                type=${type%%=*}
+                IFS=, read -ra names <<< "${option#*=}"
+                for name in "${names[@]}"; do
+                    macro="CONFIG_${name^^}_${type^^}"
+                    grep -q "^#define $macro 1$" config_components.h || missing+=("$name $type")
+                done
+                ;;
+        esac
+    done
+    if [ ${#missing[@]} -gt 0 ]; then
+        printf 'Not enabled: %s\n' "${missing[@]}" >&2
+        exit 1
+    fi
     make -j"$JOBS"
     $HOST-strip -o "$OUT/ffmpeg.exe" ffmpeg.exe
 )
@@ -128,6 +167,7 @@ echo "=== Building FFmpeg"
 {
     echo "FFmpeg $FFMPEG_VERSION  $FFMPEG_REPO  $FFMPEG_COMMIT"
     echo "x264 stable  $X264_REPO  $X264_COMMIT"
+    echo "zlib $ZLIB_VERSION  $ZLIB_REPO  $ZLIB_COMMIT"
     echo "Compiler: $($HOST-gcc --version | head -n 1)"
     echo
     echo "FFmpeg configuration:"

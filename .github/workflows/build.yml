@@ -206,7 +206,7 @@ jobs:
             ```
 
             The build is produced automatically from the sources in this repository.
-            The source code of the bundled FFmpeg and x264 is attached to this release.
+            The source code of the bundled FFmpeg, x264 and zlib is attached to this release.
             To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
 
             This executable is unsigned.
@@ -231,6 +231,6 @@ jobs:
 
             The build is produced automatically from the sources in this repository
             and signed with a SignPath Foundation certificate.
-            The source code of the bundled FFmpeg and x264 is attached to this release.
+            The source code of the bundled FFmpeg, x264 and zlib is attached to this release.
             To verify the file: `Get-FileHash Shotmill.exe -Algorithm SHA256`.
           generate_release_notes: false

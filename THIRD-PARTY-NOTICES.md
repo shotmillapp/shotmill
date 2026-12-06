@@ -27,7 +27,7 @@ Shotmill is distributed under [GNU GPL v3](LICENSE). The components below retain
 | [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) | 0.5.6 | MIT | Audio tests, not bundled |
 | [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | 0.8.1 | BSD-2-Clause; its FFmpeg binary is GPL | FFmpeg when running from source, not bundled |
 
-## FFmpeg and x264
+## FFmpeg, x264 and zlib
 
 The executable bundles `ffmpeg.exe` built from source by [scripts/build_ffmpeg.sh](scripts/build_ffmpeg.sh):
 
@@ -35,5 +35,6 @@ The executable bundles `ffmpeg.exe` built from source by [scripts/build_ffmpeg.s
 |---|---|---|
 | [FFmpeg](https://ffmpeg.org/) | 9.0.3 | GPL-2.0-or-later (built with `--enable-gpl`) |
 | [x264](https://www.videolan.org/developers/x264.html) | `stable` branch, commit pinned in the script | GPL-2.0-or-later |
+| [zlib](https://zlib.net/) | 1.3.2 | zlib License |
 
-The build is static and includes only the formats, codecs and filters Shotmill uses. It is compiled with MinGW-w64, whose runtime libraries are linked under their permissive licenses and the GCC Runtime Library Exception. The script pins the exact source commits. The corresponding source code of FFmpeg and x264 is attached to every release as `.tar.xz` archives, together with the build script and `BUILDINFO.txt`, which records the commits, compiler and configuration.
+The build is static and includes only the formats, codecs and filters Shotmill uses. It is compiled with MinGW-w64, whose runtime libraries are linked under their permissive licenses and the GCC Runtime Library Exception. The script pins the exact source commits. The corresponding source code of FFmpeg, x264 and zlib is attached to every release as `.tar.xz` archives, together with the build script and `BUILDINFO.txt`, which records the commits, compiler and configuration.
