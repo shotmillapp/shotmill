@@ -85,13 +85,23 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-    exe = sys.argv[1] if len(sys.argv) > 1 else r"deliverables\Shotmill.exe"
+    exe = sys.argv[1] if len(sys.argv) > 1 else r"dist\Shotmill.exe"
     exe_path = str(Path(exe).resolve())
+    if not Path(exe_path).is_file():
+        print('executable not found:', exe_path)
+        return 2
     saved = save_clipboard()
     print('clipboard saved:', 'yes' if saved else 'no picture')
 
-    proc = subprocess.run([exe_path, "--selftest"], capture_output=True,
-                          text=True, encoding="utf-8", errors="replace")
+    try:
+        proc = subprocess.run([exe_path, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=300)
+    except subprocess.TimeoutExpired:
+        print('self-test timed out after 300 s')
+        if saved:
+            restore_clipboard(saved)
+        return 3
     out = proc.stdout or ""
     sys.stdout.write(out)
     if proc.stderr:

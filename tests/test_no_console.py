@@ -160,12 +160,17 @@ for path in sorted((ROOT / "app").rglob("*.py")):
 assert not violations, 'processes start without banning the console window:\n' + "\n".join(violations)
 print('no direct launches without creationflags ✓')
 
-import imageio_ffmpeg._utils as iou
+from core.ffmpeg import FFMPEG
 
-imageio_flags = iou._popen_kwargs().get("creationflags", 0)
-print('flags of imageio-ffmpeg:', imageio_flags)
-if os.name == "nt":
-    assert imageio_flags & no_window, ('imageio-ffmpeg launches ffmpeg with window', imageio_flags)
+if "imageio_ffmpeg" in FFMPEG:
+    import imageio_ffmpeg._utils as iou
+
+    imageio_flags = iou._popen_kwargs().get("creationflags", 0)
+    print('flags of imageio-ffmpeg:', imageio_flags)
+    if os.name == "nt":
+        assert imageio_flags & no_window, ('imageio-ffmpeg launches ffmpeg with window', imageio_flags)
+else:
+    print('ffmpeg:', FFMPEG)
 
 print('ffmpeg launches without console window ✓')
 
