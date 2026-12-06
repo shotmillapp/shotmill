@@ -88,7 +88,7 @@ FFMPEG_CONFIG=(
     --disable-network
     --disable-avdevice
     --disable-everything
-    --enable-protocol=file,pipe
+    --enable-protocol=file,pipe,fd
     --enable-demuxer=rawvideo,wav,mov,image2,png_pipe
     --enable-muxer=mp4,mov,gif,image2,wav,rawvideo,null
     --enable-decoder=rawvideo,pcm_s16le,png,h264,aac
