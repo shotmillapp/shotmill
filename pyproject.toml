@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shotmill"
+dynamic = ["version"]
+description = "Offline screenshot, GIF and screen recorder for Windows"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md", "shotmill/assets/fonts/DejaVu-LICENSE.txt"]
+authors = [{ name = "Shotmill contributors" }]
+requires-python = ">=3.13"
+# Runtime dependencies. requirements.txt pins the exact versions of the
+# release build; these ranges allow compatible updates.
+dependencies = [
+    "mss>=10.2,<11",
+    "soundcard>=0.4.6,<0.5",
+    "imageio-ffmpeg>=0.8.1,<1",
+    "pynput>=1.8.2,<2",
+    "pystray>=0.19.5,<0.20",
+    "numpy>=2.5,<3",
+    "pillow>=13,<14",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
+    "Topic :: Multimedia :: Video :: Capture",
+]
+
+[project.urls]
+Homepage = "https://github.com/shotmillapp/shotmill"
+Issues = "https://github.com/shotmillapp/shotmill/issues"
+
+[project.gui-scripts]
+shotmill = "shotmill.main:main"
+
+[tool.setuptools]
+packages = ["shotmill", "shotmill.core"]
+
+[tool.setuptools.package-data]
+shotmill = ["shotmill.ico", "shotmill.png", "assets/fonts/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "shotmill.core.install.APP_VERSION" }

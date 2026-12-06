@@ -21,10 +21,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageTk
 
-from core import icons
-from core.theme import theme_colors
-from core.window_geometry import place_window, work_area
-import core.theme as theme
+from . import icons
+from .theme import theme_colors
+from .window_geometry import place_window, work_area
+from . import theme as theme
 
 TOOLTIP_DELAY = 350
 TOOLTIP_HIDE_DELAY = 200

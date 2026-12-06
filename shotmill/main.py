@@ -28,24 +28,25 @@ from typing import Optional
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.audio import list_microphones, list_system_outputs
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.gifexport import GifControl, record_gif
-from core.hotkeys import HotkeyRegistry
-from core.hotkey_picker import HotkeyPicker
-from core.install import (autostart_command, autostart_enabled, autostart_value,
-                          current_exe, hold_app_mutex, installed_exe,
-                          is_installed, set_autostart)
-from core.recorder import Recorder
-from core.recindicator import RecordIndicator
-from core.region import select_region
-from core.settings import Settings
-from core.strokes import StrokeStore
-from core.toast import Toast
-from core.tray import Tray
-from core import theme as ui_theme
-from core.uikit import CheckRow, Tooltip, UiTheme
+from shotmill.core.audio import list_microphones, list_system_outputs
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.gifexport import GifControl, record_gif
+from shotmill.core.hotkeys import HotkeyRegistry
+from shotmill.core.hotkey_picker import HotkeyPicker
+from shotmill.core.install import (autostart_command, autostart_enabled,
+                                   autostart_value, current_exe, hold_app_mutex,
+                                   installed_exe, is_frozen, is_installed,
+                                   pip_cleanup, pip_integrate, set_autostart)
+from shotmill.core.recorder import Recorder
+from shotmill.core.recindicator import RecordIndicator
+from shotmill.core.region import select_region
+from shotmill.core.settings import Settings
+from shotmill.core.strokes import StrokeStore
+from shotmill.core.toast import Toast
+from shotmill.core.tray import Tray
+from shotmill.core import theme as ui_theme
+from shotmill.core.uikit import CheckRow, Tooltip, UiTheme
 
 APP_NAME = "Shotmill"
 DEFAULT_MIC_LABEL = "Default device"
@@ -198,7 +199,7 @@ class ShotmillApp:
         try:
             from PIL import ImageTk
 
-            from core.app_icon import make_icon_image
+            from shotmill.core.app_icon import make_icon_image
 
             for size in (16, 24, 32, 48, 64):
                 photos.append(ImageTk.PhotoImage(make_icon_image(size),
@@ -595,7 +596,7 @@ class ShotmillApp:
         self.set_status('Dark theme selected' if value == "dark" else 'Light theme selected')
 
     def _autostart_target(self) -> Optional[Path]:
-        if is_installed():
+        if is_frozen() and is_installed():
             return installed_exe()
         return current_exe()
 
@@ -781,7 +782,7 @@ class ShotmillApp:
                 return
             from PIL import Image
 
-            from core import clipboard
+            from shotmill.core import clipboard
 
             ok = clipboard.set_image(Image.open(path).convert("RGB"))
             if ok:
@@ -1554,7 +1555,7 @@ class ShotmillApp:
 def run_selftest() -> int:
     import tempfile
 
-    from core.recorder import FFMPEG
+    from shotmill.core.recorder import FFMPEG
 
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1590,7 +1591,7 @@ def run_selftest() -> int:
     try:
         from PIL import Image
 
-        from core.gifexport import ffmpeg_gif_available, record_gif
+        from shotmill.core.gifexport import ffmpeg_gif_available, record_gif
 
         vx, vy, vw, vh = capture.virtual_geometry()
         width = min(640, max(64, vw - 8))
@@ -1613,7 +1614,7 @@ def run_selftest() -> int:
     try:
         from PIL import Image
 
-        from core.clipboard import get_image_size, set_image
+        from shotmill.core.clipboard import get_image_size, set_image
 
         probe = Image.new("RGB", (64, 48), (12, 200, 90))
         ok = set_image(probe)
@@ -1623,7 +1624,7 @@ def run_selftest() -> int:
         lines.append(f"Clipboard error: {exc}")
 
     try:
-        from core import theme as ui_theme
+        from shotmill.core import theme as ui_theme
 
         registered = ui_theme.register_fonts()
         font_file = ui_theme.font_path()
@@ -1647,9 +1648,9 @@ def run_selftest() -> int:
         lines.append(f"Font error: {exc}")
 
     try:
-        from core.hotkeys import (MOD_ALT, MOD_CONTROL, GlobalHotkey,
+        from shotmill.core.hotkeys import (MOD_ALT, MOD_CONTROL, GlobalHotkey,
                                   HotkeyManager, KeyWatcher)
-        from core.keyhook import KeyboardHook
+        from shotmill.core.keyhook import KeyboardHook
 
         listener = HotkeyManager({"<ctrl>+<alt>+<f12>": lambda: None})
         listener.start()
@@ -1692,8 +1693,35 @@ def run_selftest() -> int:
         pass
     return 0
 
-if __name__ == "__main__":
+
+def run_uninstall() -> int:
+    """Remove what Shotmill added outside the pip package."""
+    done = pip_cleanup()
+    text = "\n".join(done) if done else "Nothing to remove."
+    text += "\n\nTo remove the program, run:\npy -m pip uninstall shotmill"
+    print(text)
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo(APP_NAME, text, parent=root)
+        root.destroy()
+    except Exception:
+        pass
+    return 0
+
+
+def main() -> None:
     if "--selftest" in sys.argv:
         raise SystemExit(run_selftest())
+    if "--uninstall" in sys.argv:
+        raise SystemExit(run_uninstall())
     hold_app_mutex()
+    try:
+        pip_integrate()
+    except Exception:
+        pass
     ShotmillApp().run()
+
+
+if __name__ == "__main__":
+    main()

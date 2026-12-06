@@ -21,14 +21,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_audio_"))
 os.environ["APPDATA"] = str(PROFILE)
 
 import tkinter as tk
 
-from main import AUDIO_LABELS, ShotmillApp
+from shotmill.main import AUDIO_LABELS, ShotmillApp
 
 MIC = "Test microphone"
 
@@ -78,7 +78,7 @@ assert app.audio_mode.get() == "both", app.audio_mode.get()
 assert app.lbl_audio_hint.cget("style") == "CardHint.TLabel"
 print('choosing a microphone includes it in the recording ✓')
 
-from core.recorder import Recorder, audio_filter
+from shotmill.core.recorder import Recorder, audio_filter
 
 rec = Recorder(region=(0, 0, 16, 16), audio_mode="none")
 assert rec.audio_errors == [], rec.audio_errors
@@ -100,7 +100,7 @@ import wave
 
 import numpy as np
 
-from core.recorder import FFMPEG
+from shotmill.core.recorder import FFMPEG
 
 work = Path(tempfile.mkdtemp(prefix="shotmill_mix_"))
 rate = 48000

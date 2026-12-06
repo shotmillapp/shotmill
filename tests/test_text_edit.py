@@ -18,15 +18,15 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tkinter as tk
 from PIL import Image
 
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.strokes import StrokeStore, number_font_size, number_radius
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.strokes import StrokeStore, number_font_size, number_radius
 from screen import grab_widget
 
 out = ROOT / "reports" / "testout"

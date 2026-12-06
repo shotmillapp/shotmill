@@ -18,14 +18,14 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tkinter as tk
 
-from core.capture import ScreenCapture
-from core.drawing_overlay import HINT_HIDE_DELAY, TOOLTIP_DELAY, DrawingSession
-from core.strokes import StrokeStore
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import HINT_HIDE_DELAY, TOOLTIP_DELAY, DrawingSession
+from shotmill.core.strokes import StrokeStore
 from screen import make_pattern
 
 root = tk.Tk()

@@ -19,13 +19,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_tray_"))
 os.environ["APPDATA"] = str(PROFILE)
 
-import main as app_main
-from core.tray import Tray
+from shotmill import main as app_main
+from shotmill.core.tray import Tray
 
 app = app_main.ShotmillApp()
 root = app.root

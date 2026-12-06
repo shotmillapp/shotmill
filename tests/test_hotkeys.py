@@ -20,17 +20,17 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_keys_"))
 os.environ["APPDATA"] = str(PROFILE)
 
 import tkinter as tk
 
-from core.hotkeys import (MOD_CONTROL, MOD_SHIFT, HotkeyRegistry, KeySuppressor,
+from shotmill.core.hotkeys import (MOD_CONTROL, MOD_SHIFT, HotkeyRegistry, KeySuppressor,
                            parse_combination, pynput_supports)
-from core.hotkey_picker import HotkeyPicker, describe_event
-from core.settings import Settings
+from shotmill.core.hotkey_picker import HotkeyPicker, describe_event
+from shotmill.core.settings import Settings
 
 parsed = parse_combination("<ctrl>+<shift>+r")
 print("ctrl+shift+r:", parsed)

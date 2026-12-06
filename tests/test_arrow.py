@@ -18,15 +18,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 from PIL import Image
 
 import tkinter as tk
 
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.strokes import Stroke, StrokeStore, arrow_outline
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.strokes import Stroke, StrokeStore, arrow_outline
 
 start = (0.0, 0.0)
 tip = (200.0, 0.0)
@@ -142,7 +142,7 @@ print('linen:', kinds)
 assert "image" in kinds, 'canvas arrow is not painted with a picture'
 assert "polygon" not in kinds, 'canvas arrow is drawn with a contour, not a mask'
 
-from core.theme import COLORS, DRAW_PALETTE
+from shotmill.core.theme import COLORS, DRAW_PALETTE
 
 accent = COLORS["overlay"]["accent"]
 print('focus:', accent, '| palette:', DRAW_PALETTE[0])

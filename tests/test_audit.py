@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_audit_"))
@@ -29,13 +29,13 @@ os.environ["APPDATA"] = str(PROFILE)
 import tkinter as tk
 from PIL import Image
 
-import main as app_main
-from core import audio as core_audio
-from core import recorder as core_recorder
-from core.drawing_overlay import DrawingSession
-from core.gifexport import GifControl
-from core.settings import Settings
-from core.strokes import Stroke, StrokeStore, ink_on
+from shotmill import main as app_main
+from shotmill.core import audio as core_audio
+from shotmill.core import recorder as core_recorder
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.gifexport import GifControl
+from shotmill.core.settings import Settings
+from shotmill.core.strokes import Stroke, StrokeStore, ink_on
 
 print('=== 1. annotations at a negative start of the virtual screen ===')
 
@@ -204,7 +204,7 @@ assert "GIF" in stub_gif2.status, stub_gif2.status
 
 print("=== 11. Exit does not wait for audio mixing ===")
 assert hasattr(core_recorder.Recorder, "abort"), "Recorder must support an immediate abort"
-src = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+src = (ROOT / "shotmill" / "main.py").read_text(encoding="utf-8")
 assert "self.recorder.abort()" in src, "Exit must abort the recorder"
 assert "self.recorder.stop()" not in src.split("def on_exit")[1], \
     'the exit still causes a complete stop()'

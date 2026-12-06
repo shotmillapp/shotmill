@@ -19,18 +19,18 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_toast_"))
 os.environ["APPDATA"] = str(PROFILE)
 
-from core import toast as toast_module
-from core.window_geometry import primary_work_area
+from shotmill.core import toast as toast_module
+from shotmill.core.window_geometry import primary_work_area
 
 opened = []
 toast_module.open_in_folder = lambda path: opened.append(Path(path))
 
-import main as app_main
+from shotmill import main as app_main
 
 app = app_main.ShotmillApp()
 root = app.root

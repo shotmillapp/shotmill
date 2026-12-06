@@ -77,7 +77,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Syntax check
-        run: python -m compileall -q app tests
+        run: python -m compileall -q shotmill tests
 
       - name: Download FFmpeg
         uses: actions/download-artifact@v7
@@ -171,7 +171,7 @@ jobs:
       - name: Build Shotmill-Setup.exe
         shell: pwsh
         run: |
-          $version = python -c "import sys; sys.path.insert(0, 'app'); from core.install import APP_VERSION; print(APP_VERSION)"
+          $version = python -c "import sys; from shotmill.core.install import APP_VERSION; print(APP_VERSION)"
           if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag $env:GITHUB_REF_NAME does not match the program version $version"
           }
@@ -204,8 +204,55 @@ jobs:
             out/SHA256SUMS.txt
           if-no-files-found: error
 
+  pip:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir pkg
+
+      - name: Install the wheel into a clean environment
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\venv"
+          & "$env:RUNNER_TEMP\venv\Scripts\python" -m pip install (Get-Item pkg\*.whl).FullName
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
+
+      - name: Test pip installation
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\venv\Scripts\python" -I tests\test_pip.py
+          if ($LASTEXITCODE -ne 0) { throw "test_pip.py failed with exit code $LASTEXITCODE" }
+
+      - name: Self-test (pip)
+        shell: pwsh
+        # Advisory on branch builds, required for release tags.
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        timeout-minutes: 10
+        working-directory: ${{ runner.temp }}
+        run: |
+          & "$env:RUNNER_TEMP\venv\Scripts\python" -I -m shotmill --selftest
+          if ($LASTEXITCODE -ne 0) { throw "Self-test failed with exit code $LASTEXITCODE" }
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-package
+          path: pkg/*
+          if-no-files-found: error
+
   release:
-    needs: [ffmpeg, build]
+    needs: [ffmpeg, build, pip]
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
@@ -223,6 +270,12 @@ jobs:
           name: ffmpeg-sources
           path: sources
 
+      - name: Download Python package
+        uses: actions/download-artifact@v7
+        with:
+          name: python-package
+          path: pkg
+
       - name: Upload release (unsigned)
         if: ${{ needs.build.outputs.signed != 'true' }}
         uses: softprops/action-gh-release@v2
@@ -231,6 +284,7 @@ jobs:
             out/Shotmill-Setup.exe
             out/Shotmill.exe
             out/SHA256SUMS.txt
+            pkg/*.whl
             sources/*
           fail_on_unmatched_files: true
           body: |
@@ -238,6 +292,7 @@ jobs:
 
             - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
             - `Shotmill.exe` is the portable program: run it from any folder.
+            - With Python 3.13 or later: `py -m pip install git+https://github.com/shotmillapp/shotmill@${{ github.ref_name }}`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
 
             SHA-256:
             ```
@@ -259,6 +314,7 @@ jobs:
             out/Shotmill-Setup.exe
             out/Shotmill.exe
             out/SHA256SUMS.txt
+            pkg/*.whl
             sources/*
           fail_on_unmatched_files: true
           body: |
@@ -266,6 +322,7 @@ jobs:
 
             - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
             - `Shotmill.exe` is the portable program: run it from any folder.
+            - With Python 3.13 or later: `py -m pip install git+https://github.com/shotmillapp/shotmill@${{ github.ref_name }}`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
 
             SHA-256:
             ```

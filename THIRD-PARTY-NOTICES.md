@@ -18,7 +18,7 @@ Shotmill is distributed under [GNU GPL v3](LICENSE). The components below retain
 | [NumPy](https://github.com/numpy/numpy) | 2.5.4 | BSD-3-Clause and other bundled terms | Frame arrays |
 | [Pillow](https://github.com/python-pillow/Pillow) | 13.0.0 | MIT-CMU | Image processing |
 | [PyInstaller](https://github.com/pyinstaller/pyinstaller) bootloader | 6.22.3 | GPL-2.0-or-later with the bootloader exception | Single-file executable |
-| [DejaVu fonts](https://dejavu-fonts.github.io/) | 2.37 | [DejaVu license](app/assets/fonts/DejaVu-LICENSE.txt) | Bundled unmodified fonts |
+| [DejaVu fonts](https://dejavu-fonts.github.io/) | 2.37 | [DejaVu license](shotmill/assets/fonts/DejaVu-LICENSE.txt) | Bundled unmodified fonts |
 
 ## Installer
 

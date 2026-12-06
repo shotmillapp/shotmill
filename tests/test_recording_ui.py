@@ -20,12 +20,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_recui_"))
 os.environ["APPDATA"] = str(PROFILE)
 
-import main as app_main
+from shotmill import main as app_main
 
 
 class FakeRecorder:

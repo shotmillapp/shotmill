@@ -18,16 +18,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tkinter as tk
 
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.recindicator import RecordIndicator
-from core.strokes import StrokeStore
-from core.window_geometry import primary_work_area
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.recindicator import RecordIndicator
+from shotmill.core.strokes import StrokeStore
+from shotmill.core.window_geometry import primary_work_area
 from screen import grab_widget
 
 GWL_EXSTYLE = -20

@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_gif_"))
 os.environ["APPDATA"] = str(PROFILE)
@@ -30,8 +30,8 @@ import tkinter as tk
 
 from PIL import Image
 
-import main as app_main
-from core import gifexport
+from shotmill import main as app_main
+from shotmill.core import gifexport
 
 REGION = (100, 100, 200, 150)
 
