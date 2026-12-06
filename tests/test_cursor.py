@@ -19,14 +19,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_cursor_"))
 os.environ["APPDATA"] = str(PROFILE)
 
 from PIL import Image
 
-from core import cursor as cursor_mod
+from shotmill.core import cursor as cursor_mod
 
 frame = Image.new("RGB", (240, 180), (12, 18, 26))
 out = cursor_mod.draw_cursor(frame, (0, 0, 240, 180))

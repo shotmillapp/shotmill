@@ -23,9 +23,9 @@ import winreg
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
-from core import install as inst
+from shotmill.core import install as inst
 
 TEST_ROOT = r"Software\ShotmillTest"
 TEST_RUN_KEY = TEST_ROOT + r"\Run"

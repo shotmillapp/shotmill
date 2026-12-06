@@ -18,10 +18,10 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
-from core.capture import ScreenCapture
-from core.recorder import Recorder, FFMPEG
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.recorder import Recorder, FFMPEG
 
 out = ROOT / "reports" / "testout"
 out.mkdir(parents=True, exist_ok=True)

@@ -17,14 +17,14 @@ import sys, time, ctypes
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tkinter as tk
 from screen import make_pattern
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.strokes import StrokeStore, Stroke
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.strokes import StrokeStore, Stroke
 
 out = ROOT / "reports" / "testout"
 out.mkdir(parents=True, exist_ok=True)
@@ -73,7 +73,7 @@ print('stop-record:', bool(stopped))
 assert s._closed, 'Ctrl+C did not close the painting'
 assert stopped, 'recording stoppage not caused'
 
-from core import clipboard
+from shotmill.core import clipboard
 size = clipboard.get_image_size()
 print('buffer-scale:', size, 'region:', s.region)
 assert size == (s.region[2], s.region[3]), f"buffer-less: {size}"

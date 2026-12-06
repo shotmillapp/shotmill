@@ -18,13 +18,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 import tkinter as tk
 
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.strokes import StrokeStore
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.strokes import StrokeStore
 
 out = ROOT / "reports" / "testout"
 out.mkdir(parents=True, exist_ok=True)

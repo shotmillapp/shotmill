@@ -19,13 +19,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_docs_"))
 os.environ["APPDATA"] = str(PROFILE)
 
-from main import ShotmillApp
+from shotmill.main import ShotmillApp
 from screen import grab_widget
 
 OUT = ROOT / "docs" / "screenshots"

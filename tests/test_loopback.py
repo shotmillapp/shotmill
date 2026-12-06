@@ -20,9 +20,9 @@ import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
-from core.audio import AudioRecorder, list_system_outputs
+from shotmill.core.audio import AudioRecorder, list_system_outputs
 
 print('loopback:', list_system_outputs())
 

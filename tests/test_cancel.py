@@ -17,14 +17,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tkinter as tk
 
-from core.capture import ScreenCapture
-from core.drawing_overlay import HOTKEY_ESC, DrawingSession
-from core.strokes import Stroke, StrokeStore
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import HOTKEY_ESC, DrawingSession
+from shotmill.core.strokes import Stroke, StrokeStore
 from screen import make_pattern
 
 out = ROOT / "reports" / "testout"

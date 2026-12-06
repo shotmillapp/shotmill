@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_ui_"))
@@ -28,9 +28,9 @@ os.environ["APPDATA"] = str(PROFILE)
 import tkinter as tk
 from PIL import Image
 
-from main import ShotmillApp
-from core import capture as capture_mod
-from core.region import select_region
+from shotmill.main import ShotmillApp
+from shotmill.core import capture as capture_mod
+from shotmill.core.region import select_region
 
 
 def fake_grab(self, region=None, dxgi_timeout_ms=250):

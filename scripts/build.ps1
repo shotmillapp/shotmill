@@ -49,10 +49,11 @@ python -m PyInstaller `
     --onefile `
     --windowed `
     --name Shotmill `
-    --icon "$root\app\shotmill.ico" `
-    --manifest "$root\app\shotmill.manifest" `
+    --icon "$root\shotmill\shotmill.ico" `
+    --manifest "$root\shotmill\shotmill.manifest" `
     --version-file "$root\scripts\version_info.txt" `
-    --add-data "$root\app\assets;assets" `
+    --add-data "$root\shotmill\assets;assets" `
+    --paths "$root" `
     --collect-all soundcard `
     @ffmpegArgs `
     --hidden-import pystray._win32 `
@@ -60,7 +61,7 @@ python -m PyInstaller `
     --distpath "$root\dist" `
     --workpath "$root\build" `
     --specpath "$root\build" `
-    "$root\app\main.py"
+    "$root\shotmill\main.py"
 
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 

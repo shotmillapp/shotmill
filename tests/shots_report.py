@@ -17,16 +17,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 from PIL import Image
 
 import tkinter as tk
 
-import core.drawing_overlay as overlay_mod
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.strokes import StrokeStore
+import shotmill.core.drawing_overlay as overlay_mod
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.strokes import StrokeStore
 
 
 class Ev:

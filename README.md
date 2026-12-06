@@ -13,6 +13,26 @@ The files are unsigned, so Windows SmartScreen may warn about an unknown publish
 
 Open Shotmill from the system tray. Press `Print Screen` for a screenshot or `Ctrl+Shift+R` for recording. Shortcuts, output folders and **Start with Windows** are in Settings.
 
+### With pip
+
+Needs Python 3.13 or later from [python.org](https://www.python.org/downloads/windows/) with Tcl/Tk, which the installer includes by default.
+
+```powershell
+py -m pip install git+https://github.com/shotmillapp/shotmill.git
+py -m shotmill
+```
+
+The first start adds Shotmill to the Start menu; after that, start it from there. **Start with Windows** in Settings works the same as in the installed program. This version uses the FFmpeg binary of the `imageio-ffmpeg` package.
+
+To remove it, close Shotmill and run:
+
+```powershell
+py -m shotmill --uninstall
+py -m pip uninstall shotmill
+```
+
+The first command removes the Start menu shortcut and Start with Windows. Settings stay in `%APPDATA%\Shotmill`.
+
 ## Run from source
 
 Windows 10/11 x64 and Python 3.13 with Tcl/Tk.
@@ -21,7 +41,7 @@ Windows 10/11 x64 and Python 3.13 with Tcl/Tk.
 git clone https://github.com/shotmillapp/shotmill.git
 cd shotmill
 python -m pip install -r requirements.txt
-python app\main.py
+python -m shotmill
 ```
 
 When running from source, Shotmill uses the FFmpeg binary of the `imageio-ffmpeg` package unless `vendor\ffmpeg\ffmpeg.exe` exists.

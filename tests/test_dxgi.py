@@ -18,11 +18,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 import numpy as np
 
-from core.capture import ScreenCapture, shared_dxgi
+from shotmill.core.capture import ScreenCapture, shared_dxgi
 
 out = ROOT / "reports" / "testout"
 out.mkdir(parents=True, exist_ok=True)

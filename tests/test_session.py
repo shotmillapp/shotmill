@@ -17,7 +17,7 @@ import sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tkinter as tk
@@ -25,9 +25,9 @@ import numpy as np
 from PIL import Image
 
 from screen import grab, make_pattern
-from core.capture import ScreenCapture
-from core.drawing_overlay import DrawingSession
-from core.strokes import StrokeStore, Stroke
+from shotmill.core.capture import ScreenCapture
+from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.strokes import StrokeStore, Stroke
 
 out = ROOT / "reports" / "testout"
 out.mkdir(parents=True, exist_ok=True)

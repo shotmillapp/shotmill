@@ -20,7 +20,7 @@ from typing import Callable, List, Optional, Tuple
 
 from PIL import Image
 
-from core.app_icon import make_icon_image
+from .app_icon import make_icon_image
 
 
 class Tray:

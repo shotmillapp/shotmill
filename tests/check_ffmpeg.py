@@ -29,9 +29,9 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
-from core.recorder import audio_filter  # noqa: E402
+from shotmill.core.recorder import audio_filter  # noqa: E402
 
 W, H, FPS, FRAMES = 320, 180, 30, 45
 
@@ -71,7 +71,7 @@ def main() -> int:
     if len(sys.argv) > 1:
         exe = str(Path(sys.argv[1]).resolve())
     else:
-        from core.recorder import FFMPEG
+        from shotmill.core.recorder import FFMPEG
         exe = FFMPEG
     print("ffmpeg:", exe)
     work = Path(tempfile.mkdtemp(prefix="shotmill_ffcheck_"))

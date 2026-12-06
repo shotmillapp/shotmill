@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 PROFILE = Path(tempfile.mkdtemp(prefix="shotmill_ui_"))
@@ -30,8 +30,8 @@ os.environ["APPDATA"] = str(PROFILE)
 import tkinter as tk
 from tkinter import ttk
 
-from main import AUDIO_LABELS, ShotmillApp, pretty_hotkey
-from core.theme import COLORS
+from shotmill.main import AUDIO_LABELS, ShotmillApp, pretty_hotkey
+from shotmill.core.theme import COLORS
 from screen import grab_widget
 
 out = ROOT / "reports" / "testout"

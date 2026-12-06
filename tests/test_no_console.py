@@ -24,9 +24,9 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
-from core import recorder
+from shotmill.core import recorder
 
 captured = {}
 real_popen = subprocess.Popen
@@ -57,7 +57,7 @@ else:
 source = inspect.getsource(recorder.Recorder.start)
 assert "hidden_popen" in source, 'recorder launches ffmpeg directly'
 
-from core import gifexport
+from shotmill.core import gifexport
 
 gif_captured = {}
 
@@ -132,7 +132,7 @@ import ast
 SPAWN_ATTRS = {"run", "Popen", "call", "check_call", "check_output"}
 GUI_COMMANDS = ("explorer",)
 violations = []
-for path in sorted((ROOT / "app").rglob("*.py")):
+for path in sorted((ROOT / "shotmill").rglob("*.py")):
     if path.name == "process.py":
         continue
     text = path.read_text(encoding="utf-8-sig")
@@ -160,7 +160,7 @@ for path in sorted((ROOT / "app").rglob("*.py")):
 assert not violations, 'processes start without banning the console window:\n' + "\n".join(violations)
 print('no direct launches without creationflags ✓')
 
-from core.ffmpeg import FFMPEG
+from shotmill.core.ffmpeg import FFMPEG
 
 if "imageio_ffmpeg" in FFMPEG:
     import imageio_ffmpeg._utils as iou

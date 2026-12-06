@@ -18,9 +18,9 @@ import tkinter as tk
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
-from core.window_geometry import place_window, point_dpi, work_area
+from shotmill.core.window_geometry import place_window, point_dpi, work_area
 
 FALLBACK = (0, 0, 1920, 1080)
 

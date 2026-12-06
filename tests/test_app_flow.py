@@ -17,12 +17,12 @@ import sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "app"))
+sys.path.insert(0, str(ROOT))
 
 from PIL import Image
 
-from main import ShotmillApp
-from core.capture import ScreenCapture
+from shotmill.main import ShotmillApp
+from shotmill.core.capture import ScreenCapture
 
 out = ROOT / "reports" / "testout"
 out.mkdir(parents=True, exist_ok=True)
@@ -47,7 +47,7 @@ def shot_check():
     ov = app.drawing
     assert ov is not None, 'overlay not created'
 
-    from core.strokes import Stroke
+    from shotmill.core.strokes import Stroke
     ov.store.add(Stroke(tool="arrow", color="#00ff66", width=10,
                         points=[(400, 400), (900, 700)]))
     ov._redraw_strokes()
