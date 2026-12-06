@@ -17,7 +17,7 @@
 ; Per-user installer for Shotmill.exe, no administrator rights needed.
 ; Build with Inno Setup 6:
 ;   iscc /DAppVersion=1.0.0 /DSourceExe=<path to Shotmill.exe> installer\shotmill.iss
-; Paths, the Run value and the mutex must match app/core/install.py;
+; Paths, the Run value and the mutex must match shotmill/core/install.py;
 ; tests/test_install.py checks this.
 
 #ifndef AppVersion
@@ -53,7 +53,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputDir}
 OutputBaseFilename=Shotmill-Setup
-SetupIconFile=..\app\shotmill.ico
+SetupIconFile=..\shotmill\shotmill.ico
 UninstallDisplayIcon={app}\Shotmill.exe
 UninstallDisplayName=Shotmill
 WizardStyle=modern
