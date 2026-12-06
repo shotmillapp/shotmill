@@ -218,8 +218,9 @@ jobs:
 
       - name: Build wheel and sdist
         run: |
-          python -m pip install --upgrade pip build
+          python -m pip install --upgrade pip build twine
           python -m build --outdir pkg
+          python -m twine check --strict pkg/*
 
       - name: Install the wheel into a clean environment
         shell: pwsh
