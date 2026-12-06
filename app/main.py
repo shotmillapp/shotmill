@@ -34,8 +34,9 @@ from core.drawing_overlay import DrawingSession
 from core.gifexport import GifControl, record_gif
 from core.hotkeys import HotkeyRegistry
 from core.hotkey_picker import HotkeyPicker
-from core.install import (autostart_enabled, autostart_value, current_exe,
-                          installed_exe, is_installed, set_autostart)
+from core.install import (autostart_command, autostart_enabled, autostart_value,
+                          current_exe, hold_app_mutex, installed_exe,
+                          is_installed, set_autostart)
 from core.recorder import Recorder
 from core.recindicator import RecordIndicator
 from core.region import select_region
@@ -399,8 +400,9 @@ class ShotmillApp:
                   '1,800 frames',
                   style="CardHint.TLabel").pack(anchor=tk.W, pady=(0, 8))
 
-        self.autostart_var = tk.BooleanVar(
-            value=bool(self.settings.get("autostart", False)))
+        # The Run value is the source of truth: Setup and its uninstaller
+        # change it without touching settings.json.
+        self.autostart_var = tk.BooleanVar(value=autostart_enabled())
         self.chk_autostart = CheckRow(card, ui, 'Start with Windows',
                                       self.autostart_var, self._toggle_autostart)
         self.chk_autostart.pack(anchor=tk.W, pady=(0, 8))
@@ -616,7 +618,7 @@ class ShotmillApp:
             if not silent:
                 self.set_status('Install Shotmill to enable Start with Windows')
             return
-        if not autostart_enabled() or autostart_value() != f'"{target}" --minimized':
+        if autostart_value() != autostart_command(target):
             set_autostart(True, target)
 
     def _repaint_canvas(self) -> None:
@@ -1549,45 +1551,6 @@ class ShotmillApp:
         self.root.mainloop()
 
 
-def _show_message(title: str, text: str) -> None:
-    try:
-        import tkinter as tk
-        from tkinter import messagebox
-
-        probe = tk.Tk()
-        probe.withdraw()
-        messagebox.showinfo(title, text)
-        probe.destroy()
-    except Exception:
-        try:
-            print(f"{title}\n{text}")
-        except Exception:
-            pass
-
-
-def run_install() -> int:
-    from core.install import install, installed_exe
-    from core.recorder import hidden_popen
-
-    log = install()
-    _show_message('Shotmill installation', "\n".join(log))
-    try:
-        target = installed_exe()
-        if target.exists():
-            hidden_popen([str(target)])
-    except Exception:
-        pass
-    return 0
-
-
-def run_uninstall() -> int:
-    from core.install import uninstall
-
-    log = uninstall()
-    _show_message('Uninstall Shotmill', "\n".join(log))
-    return 0
-
-
 def run_selftest() -> int:
     import tempfile
 
@@ -1732,8 +1695,5 @@ def run_selftest() -> int:
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         raise SystemExit(run_selftest())
-    if "--install" in sys.argv:
-        raise SystemExit(run_install())
-    if "--uninstall" in sys.argv:
-        raise SystemExit(run_uninstall())
+    hold_app_mutex()
     ShotmillApp().run()

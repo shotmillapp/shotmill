@@ -20,6 +20,10 @@ Shotmill is distributed under [GNU GPL v3](LICENSE). The components below retain
 | [PyInstaller](https://github.com/pyinstaller/pyinstaller) bootloader | 6.22.3 | GPL-2.0-or-later with the bootloader exception | Single-file executable |
 | [DejaVu fonts](https://dejavu-fonts.github.io/) | 2.37 | [DejaVu license](app/assets/fonts/DejaVu-LICENSE.txt) | Bundled unmodified fonts |
 
+## Installer
+
+`Shotmill-Setup.exe` is built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6 by [installer/shotmill.iss](installer/shotmill.iss). Its setup and uninstall programs are distributed under the [Inno Setup License](https://jrsoftware.org/files/is/license.txt). The installer copies `Shotmill.exe`, [LICENSE](LICENSE) and this file.
+
 ## Development only
 
 | Component | Version | License | Use |
