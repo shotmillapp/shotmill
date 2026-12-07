@@ -42,7 +42,31 @@ if (Test-Path $FFmpeg) {
            "or pass -AllowImageioFFmpeg for a local test build.")
 }
 
-Write-Output '=== Building Shotmill.exe (PyInstaller) ==='
+$version = python -c "from shotmill.core.install import APP_VERSION; print(APP_VERSION)"
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected APP_VERSION: $version" }
+$fileVersion = "$($version.Replace('.', ', ')), 0"
+$versionFile = "$root\build\version_info.txt"
+New-Item -ItemType Directory -Force "$root\build" | Out-Null
+[IO.File]::WriteAllText($versionFile, @"
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($fileVersion), prodvers=($fileVersion), mask=0x3F, flags=0x0,
+                    OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Shotmill contributors'),
+      StringStruct('FileDescription', 'Shotmill - local screenshot and screen recorder'),
+      StringStruct('FileVersion', '$version'),
+      StringStruct('InternalName', 'Shotmill'),
+      StringStruct('LegalCopyright', 'Copyright (C) 2026 Shotmill contributors. GPL-3.0-or-later'),
+      StringStruct('OriginalFilename', 'Shotmill.exe'),
+      StringStruct('ProductName', 'Shotmill'),
+      StringStruct('ProductVersion', '$version')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"@)
+
+Write-Output "=== Building Shotmill.exe $version (PyInstaller) ==="
 python -m PyInstaller `
     --noconfirm `
     --clean `
@@ -51,7 +75,7 @@ python -m PyInstaller `
     --name Shotmill `
     --icon "$root\shotmill\shotmill.ico" `
     --manifest "$root\shotmill\shotmill.manifest" `
-    --version-file "$root\scripts\version_info.txt" `
+    --version-file $versionFile `
     --add-data "$root\shotmill\assets;assets" `
     --paths "$root" `
     --collect-all soundcard `
