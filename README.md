@@ -2,6 +2,8 @@
 
 Offline screenshot, GIF and screen recorder for Windows. Capture a region, annotate it and copy or save the image. Record MP4 with system audio or a microphone.
 
+![Shotmill main window](https://raw.githubusercontent.com/shotmillapp/shotmill/main/docs/screenshot.png)
+
 ## Install
 
 Windows 10/11 x64.
@@ -53,7 +55,7 @@ When running from source, Shotmill uses the FFmpeg binary of the `imageio-ffmpeg
 The release executable bundles a minimal FFmpeg built by `scripts/build_ffmpeg.sh` on Linux with MinGW-w64. Every CI run publishes it as the `ffmpeg` artifact. Put `ffmpeg.exe` from that artifact in `vendor\ffmpeg\`, then:
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-build.txt
 python tests\check_ffmpeg.py vendor\ffmpeg\ffmpeg.exe
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
