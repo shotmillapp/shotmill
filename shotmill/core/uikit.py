@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -237,10 +237,6 @@ class UiTheme:
 
     def register_repaint(self, func: Callable[[], None]) -> None:
         self._repaints.append(func)
-
-    def on_repaint(self, func: Callable[[], None]) -> Callable[[], None]:
-        self.register_repaint(func)
-        return func
 
     def button(self, parent, text: str, command, icon: Optional[str] = None,
                role: str = "text.primary", variant: str = "normal"):

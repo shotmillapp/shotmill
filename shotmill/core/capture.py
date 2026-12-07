@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import ctypes
-import ctypes.wintypes as wt
 import threading
 from typing import Optional, Tuple
 
@@ -76,11 +75,6 @@ class ScreenCapture:
     def virtual_geometry(self) -> Rect:
         with self._lock:
             mon = self._session().monitors[0]
-        return int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"])
-
-    def primary_geometry(self) -> Rect:
-        with self._lock:
-            mon = self._session().monitors[1]
         return int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"])
 
     def grab(self, region: Optional[Rect] = None,
@@ -164,38 +158,3 @@ def _set_dpi_awareness() -> None:
         pass
 
 _set_dpi_awareness()
-
-
-def active_window_rect() -> Optional[Rect]:
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return None
-    rect = wt.RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        return None
-    left, top = rect.left, rect.top
-    right, bottom = rect.right, rect.bottom
-    width, height = right - left, bottom - top
-    if width <= 0 or height <= 0:
-        return None
-    return int(left), int(top), int(width), int(height)
-
-
-def active_window_title() -> str:
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return ""
-    length = user32.GetWindowTextLengthW(hwnd)
-    buf = ctypes.create_unicode_buffer(length + 1)
-    user32.GetWindowTextW(hwnd, buf, length + 1)
-    return buf.value
-
-
-def window_title_for_rect(rect: Rect) -> str:
-    hwnd = user32.GetForegroundWindow()
-    if hwnd:
-        r = wt.RECT()
-        if user32.GetWindowRect(hwnd, ctypes.byref(r)):
-            if abs(r.left - rect[0]) < 8 and abs(r.top - rect[1]) < 8:
-                return active_window_title()
-    return ""

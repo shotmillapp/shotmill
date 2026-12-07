@@ -24,7 +24,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox
 from typing import Callable, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 from . import clipboard
 from .capture import ScreenCapture
@@ -33,8 +33,7 @@ from .icons import icon_image
 from .strokes import (Stroke, StrokeStore, apply_blur, arrow_outline,
                       arrow_patch, ink_center, ink_on, number_font_size,
                       number_radius, shape_mask, text_metrics)
-from .theme import (COLORS, DRAW_PALETTE, dpi_scale, px, theme_colors,
-                    tk_font)
+from .theme import dpi_scale, px, theme_colors, tk_font
 from .window_geometry import (place_window, point_dpi, primary_work_area,
                               work_area)
 
@@ -1471,9 +1470,6 @@ class DrawingSession:
     def _vpoint(self, event) -> Tuple[int, int]:
         ox, oy = self._canvas_origin()
         return int(ox + event.x), int(oy + event.y)
-
-    def _add_text(self, event) -> None:
-        self._start_text_input(event)
 
     def _text_at(self, event) -> Optional[Stroke]:
         x, y = self._vpoint(event)

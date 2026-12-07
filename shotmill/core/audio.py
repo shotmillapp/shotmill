@@ -18,7 +18,7 @@ from __future__ import annotations
 import threading
 import wave
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 import numpy as np
 

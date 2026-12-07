@@ -15,14 +15,12 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import numpy as np
 from PIL import Image
 
 from .audio import AudioRecorder
