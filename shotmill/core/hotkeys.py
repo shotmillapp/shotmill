@@ -32,8 +32,6 @@ VK_CONTROL = 0x11
 VK_SHIFT = 0x10
 VK_ALT = 0x12
 VK_C = 0x43
-VK_R = 0x52
-VK_SNAPSHOT = 0x2C
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -245,21 +243,6 @@ def parse_combination(description: str) -> Optional[Tuple[int, int, Tuple[int, .
     if key_vk is None:
         return None
     return key_vk, modifiers, tuple(modifier_vks)
-
-
-def pynput_supports(description: str) -> bool:
-    if not description:
-        return False
-    parts = [part.strip().lower() for part in description.split("+") if part.strip()]
-    for part in parts:
-        if part.startswith("<") and part.endswith(">"):
-            name = part[1:-1]
-            if name in MODIFIER_KEYS:
-                continue
-            return False
-        if len(part) == 1:
-            return True
-    return False
 
 MODIFIER_VK_ALIASES = {
     0xA0: VK_SHIFT, 0xA1: VK_SHIFT,

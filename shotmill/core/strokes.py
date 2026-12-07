@@ -23,8 +23,6 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 Point = Tuple[float, float]
 
-DRAW_TOOLS = ("pen", "line", "arrow", "rect", "text", "number", "blur")
-
 ARROW_HEAD_RATIO = 7.0
 ARROW_WING_RATIO = 2.8
 ARROW_SHAFT_SCALE = 1.3
@@ -94,13 +92,6 @@ class StrokeStore:
             if x1 > x0 and y1 > y0:
                 out.append((x0, y0, x1, y1))
         return out
-
-    def to_image(self, size: Tuple[int, int], offset: Tuple[int, int] = (0, 0),
-                 scale: float = 1.0, background=None):
-        img = Image.new("RGBA", size, background or (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        self.render(draw, offset=offset, scale=scale)
-        return img
 
 
 def _points(stroke: Stroke, offset: Tuple[int, int], scale: float) -> List[Point]:

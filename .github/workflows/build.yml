@@ -17,11 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Restore FFmpeg build
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: vendor
           key: ffmpeg-${{ hashFiles('scripts/build_ffmpeg.sh') }}
@@ -59,23 +59,23 @@ jobs:
       sums: ${{ steps.sums.outputs.sums }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-build.txt
 
       - name: Syntax check
         run: python -m compileall -q shotmill tests
 
       - name: Download FFmpeg
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: ffmpeg
           path: vendor/ffmpeg
@@ -119,6 +119,8 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag $env:GITHUB_REF_NAME does not match the program version $version"
           }
+          $exeVersion = (Get-Item out\Shotmill.exe).VersionInfo.ProductVersion
+          if ($exeVersion -ne $version) { throw "Shotmill.exe reports version $exeVersion, expected $version" }
           & $env:ISCC /Qp "/DAppVersion=$version" "/DSourceExe=$PWD\out\Shotmill.exe" "/DOutputDir=$PWD\out" installer\shotmill.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
@@ -153,10 +155,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
@@ -204,25 +206,25 @@ jobs:
       contents: write
     steps:
       - name: Download program
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: Shotmill
           path: out
 
       - name: Download FFmpeg sources
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: ffmpeg-sources
           path: sources
 
       - name: Download Python package
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: python-package
           path: pkg
 
       - name: Upload release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             out/Shotmill-Setup.exe
@@ -263,7 +265,7 @@ jobs:
       id-token: write
     steps:
       - name: Download Python package
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: python-package
           path: pkg

@@ -18,8 +18,6 @@ from __future__ import annotations
 import threading
 from typing import Callable, List, Optional, Tuple
 
-from PIL import Image
-
 from .app_icon import make_icon_image
 
 

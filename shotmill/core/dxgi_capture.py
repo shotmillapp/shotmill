@@ -31,8 +31,6 @@ V_ID3D11_DEVICE_CREATE_TEXTURE2D = 5
 V_ID3D11_CONTEXT_MAP = 14
 V_ID3D11_CONTEXT_UNMAP = 15
 V_ID3D11_CONTEXT_COPY_RESOURCE = 47
-V_ID3D11_CONTEXT_FLUSH = 111
-V_ID3D11_TEXTURE2D_GET_DESC = 10
 V_IDXGI_FACTORY1_ENUM_ADAPTERS1 = 12
 V_IDXGI_ADAPTER1_ENUM_OUTPUTS = 7
 V_IDXGI_OUTPUT_GET_DESC = 7
@@ -47,7 +45,6 @@ D3D_DRIVER_TYPE_UNKNOWN = 4
 D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20
 D3D11_CPU_ACCESS_READ = 0x00020000
 D3D11_USAGE_STAGING = 3
-D3D11_RESOURCE_DIMENSION_TEXTURE2D = 3
 D3D11_MAP_READ = 1
 DXGI_FORMAT_R8G8B8A8_UNORM = 28
 DXGI_FORMAT_R8G8B8A8_UNORM_SRGB = 29
@@ -56,7 +53,6 @@ DXGI_FORMAT_B8G8R8A8_UNORM_SRGB = 91
 DXGI_ERROR_ACCESS_LOST = 0x887A0006
 DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
 DXGI_ERROR_NOT_CURRENTLY_AVAILABLE = 0x887A0002
-DXGI_ERROR_UNSUPPORTED = 0x887A0001
 S_OK = 0
 
 _BGRA_FORMATS = (DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
@@ -73,18 +69,9 @@ class GUID(ctypes.Structure):
 
 IID_IDXGIFactory1 = GUID(0x770AAE78, 0xF26F, 0x4DBA,
                          (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87))
-IID_ID3D11Texture2D = GUID(0x6F15AAF2, 0xD208, 0x4E89,
-                           (ctypes.c_ubyte * 8)(0x9A, 0xB4, 0x48, 0x95, 0x35, 0xD3,
-                                                 0x4F, 0x9C))
 IID_ID3D11Resource = GUID(0xDC8E63F3, 0xD12B, 0x4952,
                           (ctypes.c_ubyte * 8)(0xB4, 0x7B, 0x5E, 0x45, 0x02,
                                                 0x6A, 0x86, 0x2D))
-IID_IDXGIDevice = GUID(0x54EC77FA, 0x1377, 0x44E6,
-                       (ctypes.c_ubyte * 8)(0x8C, 0x32, 0x88, 0xFD, 0x5F, 0x44,
-                                             0xC8, 0x4C))
-IID_IDXGIAdapter1 = GUID(0x29038F61, 0x3839, 0x4626,
-                         (ctypes.c_ubyte * 8)(0x91, 0xFD, 0x08, 0x68, 0x79, 0x01,
-                                               0x1A, 0x05))
 
 
 class RECT(ctypes.Structure):

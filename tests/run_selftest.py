@@ -14,10 +14,8 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import ctypes
-import struct
 import subprocess
 import sys
-import tempfile
 from ctypes import wintypes
 from pathlib import Path
 

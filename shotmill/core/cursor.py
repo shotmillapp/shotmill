@@ -86,19 +86,6 @@ _cached_image: Optional[Image.Image] = None
 _cached_hotspot: Tuple[int, int] = (0, 0)
 
 
-def cursor_position() -> Optional[Tuple[int, int]]:
-    try:
-        info = CURSORINFO()
-        info.cbSize = ctypes.sizeof(CURSORINFO)
-        if not user32.GetCursorInfo(ctypes.byref(info)):
-            return None
-        if not info.flags & CURSOR_SHOWING:
-            return None
-        return int(info.ptScreenPos.x), int(info.ptScreenPos.y)
-    except Exception:
-        return None
-
-
 def _render_cursor(hcursor) -> Tuple[Optional[Image.Image], Tuple[int, int]]:
     icon = ICONINFO()
     if not user32.GetIconInfo(hcursor, ctypes.byref(icon)):

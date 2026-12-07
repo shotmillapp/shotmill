@@ -20,8 +20,6 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-from PIL import ImageFont
-
 COLORS: Dict[str, Dict[str, str]] = {
     "dark": {
         "surface.0": "#121B1C",
@@ -83,11 +81,6 @@ COLORS["overlay"] = {
     "overlay.key": "#FF00FF",
 }
 
-DRAW_PALETTE = (
-    "#FF3B30", "#FF9500", "#FFCC00", "#34C759",
-    "#0A84FF", "#BF5AF2", "#FFFFFF", "#000000",
-)
-
 FONT_SANS = "DejaVu Sans"
 FONT_MONO = "DejaVu Sans Mono"
 FALLBACK_SANS = "Segoe UI"
@@ -103,11 +96,6 @@ TYPE = {
     "mono": (13, False),
 }
 
-SPACE = 4
-GAP = 8
-RADIUS = 4
-CONTROL_H = 36
-TARGET = 32
 ICON_SIZE = 22
 
 _FONT_FILES = {
@@ -199,24 +187,6 @@ def font_path(bold: bool = False, mono: bool = False) -> Optional[Path]:
         return None
     path = fonts_dir() / name
     return path if path.exists() else None
-
-
-def pil_font(size_px: int, bold: bool = False, mono: bool = False):
-    path = font_path(bold=bold, mono=mono)
-    if path is not None:
-        try:
-            return ImageFont.truetype(str(path), int(size_px))
-        except Exception:
-            pass
-    for name in (("segoeuib.ttf" if bold else "segoeui.ttf"),
-                 ("consolab.ttf" if bold else "consola.ttf")):
-        if mono:
-            name = "consolab.ttf" if bold else "consola.ttf"
-        try:
-            return ImageFont.truetype(name, int(size_px))
-        except Exception:
-            continue
-    return ImageFont.load_default()
 
 
 def dpi_scale(window=None) -> float:

@@ -24,12 +24,13 @@ Shotmill is distributed under [GNU GPL v3](LICENSE). The components below retain
 
 `Shotmill-Setup.exe` is built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6 by [installer/shotmill.iss](installer/shotmill.iss). Its setup and uninstall programs are distributed under the [Inno Setup License](https://jrsoftware.org/files/is/license.txt). The installer copies `Shotmill.exe`, [LICENSE](LICENSE) and this file.
 
-## Development only
+## pip package and running from source
+
+The pip package contains only Shotmill's code, icons and fonts. pip installs mss, SoundCard, pynput, pystray, NumPy, Pillow and imageio-ffmpeg separately. Instead of the FFmpeg build below, this version uses the FFmpeg binary that comes with imageio-ffmpeg.
 
 | Component | Version | License | Use |
 |---|---|---|---|
-| [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) | 0.5.6 | MIT | Audio tests, not bundled |
-| [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | 0.8.1 | BSD-2-Clause; its FFmpeg binary is GPL | FFmpeg when running from source, not bundled |
+| [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | 0.8.1 | BSD-2-Clause; its FFmpeg binary is GPL | FFmpeg for the pip package and when running from source |
 
 ## FFmpeg, x264 and zlib
 

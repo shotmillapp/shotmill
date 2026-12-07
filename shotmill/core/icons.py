@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import math
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -58,11 +58,6 @@ class _Canvas:
     def sfill_ellipse(self, box, color):
         x0, y0, x1, y1 = box
         self.dbig.ellipse([self._p4(x0, y0), self._p4(x1, y1)], fill=color)
-
-    def sarc(self, box, start, end, color, width=ICON_STROKE_PX):
-        x0, y0, x1, y1 = box
-        self.dbig.arc([self._p4(x0, y0), self._p4(x1, y1)], start=start, end=end,
-                      fill=color, width=self._w4(width))
 
     def spolygon(self, pts, color):
         self.dbig.polygon([self._p4(x, y) for x, y in pts], fill=color)
@@ -342,7 +337,3 @@ def icon_image(name: str, size: int = ICON_SIZE_PX, color: str = "#EDF4F2") -> I
     else:
         drawer(cv, color)
     return cv.finish()
-
-
-def icon_names() -> List[str]:
-    return sorted(_DRAWERS)

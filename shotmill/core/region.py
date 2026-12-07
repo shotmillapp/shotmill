@@ -75,17 +75,6 @@ SEL_IMG_TAG = "sel_img"
 HINT_TAG = "hint"
 
 
-def draw_selection(canvas: tk.Canvas, vw: int, vh: int,
-                   x0: int, y0: int, x1: int, y1: int) -> None:
-    canvas.delete(SEL_TAG)
-    x0, x1 = sorted((x0, x1))
-    y0, y1 = sorted((y0, y1))
-    if x1 - x0 < 1 or y1 - y0 < 1:
-        return
-    draw_win_dash_rect(canvas, x0, y0, x1 - x0, y1 - y0, tags=SEL_TAG)
-    draw_size_label(canvas, x0, y0, x1 - x0, y1 - y0, tags=SEL_TAG)
-
-
 def select_region(
     master,
     screenshot: Image.Image,
