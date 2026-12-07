@@ -27,57 +27,124 @@ import os
 import sys
 from typing import Optional
 
+GW_HWNDNEXT = 2
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_TOPMOST = 0x00000008
+DWMWA_CLOAKED = 14
 
-def _api():
-    import ctypes
-    from ctypes import wintypes
 
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    user32.GetForegroundWindow.argtypes = []
-    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND,
-                                                ctypes.POINTER(wintypes.DWORD)]
-    for name in ("IsWindow", "IsWindowVisible", "IsIconic",
-                 "SetForegroundWindow"):
-        func = getattr(user32, name)
-        func.restype = wintypes.BOOL
-        func.argtypes = [wintypes.HWND]
+class _Win32:
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
 
-    def pid_of(hwnd) -> int:
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        self._ctypes = ctypes
+        self._wintypes = wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetTopWindow.restype = wintypes.HWND
+        user32.GetTopWindow.argtypes = [wintypes.HWND]
+        user32.GetWindow.restype = wintypes.HWND
+        user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetWindowLongW.restype = wintypes.LONG
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        user32.GetWindowRect.argtypes = [wintypes.HWND,
+                                         ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        for name in ("IsWindow", "IsWindowVisible", "IsIconic",
+                     "SetForegroundWindow"):
+            func = getattr(user32, name)
+            func.restype = wintypes.BOOL
+            func.argtypes = [wintypes.HWND]
+        self.user32 = user32
+        try:
+            self.dwmapi = ctypes.WinDLL("dwmapi")
+        except Exception:
+            self.dwmapi = None
+
+    def foreground(self):
+        return self.user32.GetForegroundWindow()
+
+    def pid(self, hwnd) -> int:
+        pid = self._wintypes.DWORD()
+        self.user32.GetWindowThreadProcessId(hwnd, self._ctypes.byref(pid))
         return pid.value
 
-    return user32, pid_of
+    def usable(self, hwnd) -> bool:
+        user32 = self.user32
+        return bool(user32.IsWindow(hwnd) and user32.IsWindowVisible(hwnd)
+                    and not user32.IsIconic(hwnd))
+
+    def windows(self):
+        hwnd = self.user32.GetTopWindow(None)
+        while hwnd:
+            yield hwnd
+            hwnd = self.user32.GetWindow(hwnd, GW_HWNDNEXT)
+
+    def is_app_window(self, hwnd) -> bool:
+        """A normal, visible app window a user could have been working in."""
+        ctypes, wintypes = self._ctypes, self._wintypes
+        if not self.usable(hwnd):
+            return False
+        ex = self.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST):
+            return False
+        rect = wintypes.RECT()
+        if not self.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return False
+        if rect.right - rect.left <= 1 or rect.bottom - rect.top <= 1:
+            return False
+        if self.dwmapi is not None:
+            cloaked = wintypes.DWORD()
+            if self.dwmapi.DwmGetWindowAttribute(
+                    hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked),
+                    ctypes.sizeof(cloaked)) == 0 and cloaked.value:
+                return False
+        return True
+
+    def activate(self, hwnd) -> bool:
+        return bool(self.user32.SetForegroundWindow(hwnd))
 
 
 def foreground_window() -> Optional[int]:
     if sys.platform != "win32":
         return None
     try:
-        user32, _pid_of = _api()
-        return user32.GetForegroundWindow() or None
+        return _Win32().foreground() or None
     except Exception:
         return None
 
 
 def restore_foreground(previous: Optional[int], api=None) -> bool:
-    """Make `previous` the foreground window again if one of our windows has
-    the foreground now. Returns True when the foreground was handed back."""
-    if not previous or (api is None and sys.platform != "win32"):
+    """If one of our windows has the foreground, hand it to `previous`.
+
+    When `previous` is gone, hidden or minimized (for example the hidden tray
+    window when the capture was started from the tray menu), hand it to the
+    topmost app window of another process instead. Returns True when the
+    foreground was handed over."""
+    if api is None and sys.platform != "win32":
         return False
     try:
-        user32, pid_of = api or _api()
-        current = user32.GetForegroundWindow()
-        if not current or current == previous:
+        api = api or _Win32()
+        own = os.getpid()
+        current = api.foreground()
+        if not current or current == previous or api.pid(current) != own:
             return False
-        if pid_of(current) != os.getpid():
+        target = None
+        if previous and api.usable(previous):
+            target = previous
+        else:
+            for hwnd in api.windows():
+                if api.pid(hwnd) != own and api.is_app_window(hwnd):
+                    target = hwnd
+                    break
+        if not target:
             return False
-        if not (user32.IsWindow(previous) and user32.IsWindowVisible(previous)):
-            return False
-        if user32.IsIconic(previous):
-            return False
-        return bool(user32.SetForegroundWindow(previous))
+        return api.activate(target)
     except Exception:
         return False
