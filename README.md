@@ -4,6 +4,8 @@ Offline screenshot, GIF and screen recorder for Windows. Capture a region, annot
 
 ![Shotmill main window](https://raw.githubusercontent.com/shotmillapp/shotmill/main/docs/screenshot.png)
 
+![Editor with a frame, an arrow and numbered markers](https://raw.githubusercontent.com/shotmillapp/shotmill/main/docs/editor.png)
+
 ## Install
 
 Windows 10/11 x64.
