@@ -1599,7 +1599,7 @@ def run_selftest() -> int:
         gif = record_gif((vx, vy, width, height), str(out_dir),
                          prefix="selftest_gif", seconds=2.0, fps=15)
         if gif is None:
-            lines.append('GIF: Not created')
+            lines.append('GIF: not created')
         else:
             probe = Image.open(gif)
             lines.append(f"GIF: {gif.name} ({gif.stat().st_size} bytes, "

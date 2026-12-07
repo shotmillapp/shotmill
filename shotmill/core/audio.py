@@ -59,7 +59,7 @@ def _find_loopback(preferred: str = ""):
     devices = [d for d in sc.all_microphones(include_loopback=True)
                if getattr(d, "isloopback", False)]
     if not devices:
-        return None, 'output device for recording system sound not found'
+        return None, 'no output device found for system audio'
     if preferred:
         for dev in devices:
             if dev.name == preferred:
@@ -184,7 +184,7 @@ class AudioRecorder:
             if src.error:
                 self.errors.append(f"{src.device.name}: {src.error}")
             elif src.is_alive():
-                self.errors.append(f"{src.device.name}: sound recording is not complete")
+                self.errors.append(f"{src.device.name}: audio recording is incomplete")
         self.sources = []
 
     def set_paused(self, paused: bool) -> None:

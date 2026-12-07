@@ -55,13 +55,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
-      actions: read
     outputs:
-      signed: ${{ steps.final.outputs.signed }}
       sums: ${{ steps.sums.outputs.sums }}
-    env:
-      # Sign only when SignPath is configured, never for pull requests.
-      SIGN: ${{ vars.SIGNPATH_PROJECT_SLUG != '' && github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -99,62 +94,11 @@ jobs:
         timeout-minutes: 10
         run: python tests\run_selftest.py dist\Shotmill.exe
 
-      - name: Pack unsigned program
-        if: ${{ env.SIGN == 'true' }}
-        shell: pwsh
-        run: Compress-Archive -Path dist\Shotmill.exe -DestinationPath dist\Shotmill.zip
-
-      - name: Upload unsigned artifact
-        id: upload-unsigned
-        if: ${{ env.SIGN == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: unsigned-shotmill
-          path: dist/Shotmill.zip
-
-      - name: Sign Shotmill.exe (SignPath)
-        if: ${{ env.SIGN == 'true' }}
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
-          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
-          project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG }}'
-          signing-policy-slug: '${{ vars.SIGNPATH_POLICY_SLUG }}'
-          github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
-          wait-for-completion: true
-          output-artifact-directory: 'signed'
-
-      - name: Unpack signed program
-        if: ${{ env.SIGN == 'true' }}
-        shell: pwsh
-        run: Expand-Archive -Path signed\Shotmill.zip -DestinationPath signed -Force
-
-      - name: Verify signature
-        if: ${{ env.SIGN == 'true' }}
+      - name: Collect program
         shell: pwsh
         run: |
-          $sig = Get-AuthenticodeSignature signed\Shotmill.exe
-          if ($sig.Status -ne 'Valid') { throw "Signature status is $($sig.Status): $($sig.StatusMessage)" }
-          if (-not $sig.TimeStamperCertificate) { throw 'Signature has no timestamp' }
-          Write-Output "Signer: $($sig.SignerCertificate.Subject)"
-          Write-Output "Timestamp authority: $($sig.TimeStamperCertificate.Subject)"
-
-      - name: Self-test (signed)
-        if: ${{ env.SIGN == 'true' }}
-        shell: pwsh
-        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        timeout-minutes: 10
-        run: python tests\run_selftest.py signed\Shotmill.exe
-
-      - name: Collect final program
-        id: final
-        shell: pwsh
-        run: |
-          $signed = $env:SIGN -eq 'true'
-          $src = if ($signed) { 'signed\Shotmill.exe' } else { 'dist\Shotmill.exe' }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item $src out\Shotmill.exe
-          "signed=$($signed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          Copy-Item dist\Shotmill.exe out\Shotmill.exe
 
       - name: Install Inno Setup
         shell: pwsh
@@ -277,8 +221,7 @@ jobs:
           name: python-package
           path: pkg
 
-      - name: Upload release (unsigned)
-        if: ${{ needs.build.outputs.signed != 'true' }}
+      - name: Upload release
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -305,35 +248,6 @@ jobs:
             To verify a file: `Get-FileHash Shotmill-Setup.exe -Algorithm SHA256`.
 
             The files are unsigned.
-          generate_release_notes: false
-
-      - name: Upload release (signed)
-        if: ${{ needs.build.outputs.signed == 'true' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            out/Shotmill-Setup.exe
-            out/Shotmill.exe
-            out/SHA256SUMS.txt
-            pkg/*.whl
-            sources/*
-          fail_on_unmatched_files: true
-          body: |
-            Shotmill ${{ github.ref_name }} - screenshots, GIF and screen recording for Windows.
-
-            - `Shotmill-Setup.exe` installs Shotmill for the current user, adds it to the Start menu and Installed apps, and can start it with Windows. No administrator rights needed.
-            - `Shotmill.exe` is the portable program: run it from any folder.
-            - With Python 3.13 or later: `py -m pip install shotmill`, then run `py -m shotmill` once to add it to the Start menu. The `.whl` file is the same package.
-
-            SHA-256:
-            ```
-            ${{ needs.build.outputs.sums }}
-            ```
-
-            The build is produced automatically from the sources in this repository.
-            `Shotmill.exe` is signed with a SignPath Foundation certificate; the installer is not.
-            The source code of the bundled FFmpeg, x264 and zlib is attached to this release.
-            To verify a file: `Get-FileHash Shotmill-Setup.exe -Algorithm SHA256`.
           generate_release_notes: false
 
   pypi:

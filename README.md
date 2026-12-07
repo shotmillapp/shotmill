@@ -56,7 +56,6 @@ The release executable bundles a minimal FFmpeg built by `scripts/build_ffmpeg.s
 python -m pip install -r requirements.txt
 python tests\check_ffmpeg.py vendor\ffmpeg\ffmpeg.exe
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
-python tests\run_hidden.py tests\test_arrow.py
 ```
 
 The build produces `dist\Shotmill.exe`. To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=1.0.0 installer\shotmill.iss`, which writes `out\Shotmill-Setup.exe`. For a local test build without the minimal FFmpeg, pass `-AllowImageioFFmpeg` to `build.ps1`. Do not distribute such a build. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).
