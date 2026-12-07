@@ -218,7 +218,7 @@ class _FfmpegWriter:
             pass
         self._cleanup()
         if code != 0:
-            raise RuntimeError(f"ffmpeg didn\'t record GIF: {err.strip()[:200]}")
+            raise RuntimeError(f"FFmpeg could not write the GIF: {err.strip()[:200]}")
 
     def _cleanup(self) -> None:
         try:

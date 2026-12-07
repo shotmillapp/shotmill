@@ -85,10 +85,10 @@ class KeyboardHook:
 
     def start(self, timeout: float = 3.0) -> bool:
         if not sys.platform.startswith("win"):
-            self.error = 'interception is only available in Windows'
+            self.error = 'the keyboard hook is only available on Windows'
             return False
         if not _prepare_api():
-            self.error = 'it was not possible to prepare Win32 functions'
+            self.error = 'could not load Win32 functions'
             return False
         self._thread = threading.Thread(target=self._run, name=self._name,
                                         daemon=True)

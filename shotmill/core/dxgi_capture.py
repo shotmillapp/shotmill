@@ -413,7 +413,7 @@ class DxgiCapture:
             if hr == DXGI_ERROR_WAIT_TIMEOUT:
                 return self._last_full
             if hr in (DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE):
-                self.error = f"frame access lost: {hr:#x}"
+                self.error = f"lost access to desktop frames: {hr:#x}"
                 if hr == DXGI_ERROR_ACCESS_LOST:
                     if not self._duplicate():
                         return None

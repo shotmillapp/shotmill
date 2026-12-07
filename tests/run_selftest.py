@@ -91,7 +91,7 @@ def main() -> int:
         print('executable not found:', exe_path)
         return 2
     saved = save_clipboard()
-    print('clipboard saved:', 'yes' if saved else 'no picture')
+    print('clipboard saved:', 'yes' if saved else 'no image')
 
     try:
         proc = subprocess.run([exe_path, "--selftest"], capture_output=True,
