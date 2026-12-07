@@ -333,11 +333,11 @@ class ShotmillApp:
 
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(row, text='Frames/s', style="CardBody.TLabel").pack(side=tk.LEFT,
+        ttk.Label(row, text='FPS', style="CardBody.TLabel").pack(side=tk.LEFT,
                                                                       padx=(0, 8))
         spin_fps = ui.spinbox(row, textvariable=self.fps, from_=5, to=60, width=5)
         spin_fps.pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Label(row, text="CRF", style="CardBody.TLabel").pack(side=tk.LEFT,
+        ttk.Label(row, text='Quality', style="CardBody.TLabel").pack(side=tk.LEFT,
                                                                    padx=(0, 8))
         spin_quality = ui.spinbox(row, textvariable=self.quality, from_=10, to=40,
                                   width=5)
@@ -348,7 +348,7 @@ class ShotmillApp:
                                 width=7)
         spin_width.pack(side=tk.LEFT)
         self.tooltip.attach(spin_fps, 'Frame rate: 5 to 60 FPS')
-        self.tooltip.attach(spin_quality, 'Lower CRF means higher quality')
+        self.tooltip.attach(spin_quality, 'CRF: lower values give higher quality and larger files')
         self.tooltip.attach(spin_width,
                             'Maximum width in pixels (0 for no limit)')
         ttk.Label(card, text='Audio, frame rate, '
@@ -388,7 +388,7 @@ class ShotmillApp:
 
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(row, text='GIF frames/s', style="CardBody.TLabel", width=18,
+        ttk.Label(row, text='GIF FPS', style="CardBody.TLabel", width=18,
                   anchor="w").pack(side=tk.LEFT)
         self.gif_fps_display = tk.StringVar(value=str(self.gif_fps.get()))
         combo_fps = ui.combobox(row, textvariable=self.gif_fps_display,
@@ -437,8 +437,8 @@ class ShotmillApp:
                                 lambda k=key: self._capture_hotkey(k))
             button.pack(side=tk.LEFT)
             self.hotkey_rows[key] = (value, button)
-        for label, combo in (('Copy screenshot', "Ctrl+C"),
-                             ('Save screenshot', "Ctrl+S")):
+        for label, combo in (('Copy and save', "Ctrl+C"),
+                             ('Save only', "Ctrl+S")):
             row = ttk.Frame(card, style="Card.TFrame")
             row.pack(fill=tk.X, pady=(0, 6))
             ttk.Label(row, text=label, style="CardBody.TLabel", width=18,
@@ -746,7 +746,7 @@ class ShotmillApp:
             notes.append(f"Shotmill handles {names} before other apps receive it.")
         if watched:
             names = ", ".join(watched)
-            notes.append(f"Shotmill detects {names} by polling. Other apps may also respond.")
+            notes.append(f"Other apps may also react to {names}.")
         if notes:
             self.lbl_hotkey_note.configure(text="\n".join(notes))
         else:

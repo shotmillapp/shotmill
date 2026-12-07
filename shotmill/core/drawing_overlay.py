@@ -545,7 +545,7 @@ class DrawingSession:
         if self.mode == "frozen":
             actions.append(("region", 'Select again', self.reset_selection))
         actions.append(("trash", 'Clear annotations', self.clear_strokes))
-        actions.append(("check", 'Save (Ctrl+C)', self.handle_ctrl_c))
+        actions.append(("check", 'Copy and save (Ctrl+C)', self.handle_ctrl_c))
         actions.append(("close", 'Cancel screenshot (Esc)', self.cancel_session))
         for icon_name, label, command in actions:
             btn = self._icon_button(row, icon_name, command=command, tooltip=label)
