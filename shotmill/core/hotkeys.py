@@ -31,7 +31,11 @@ except Exception:
 VK_CONTROL = 0x11
 VK_SHIFT = 0x10
 VK_ALT = 0x12
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
 VK_C = 0x43
+
+ALL_MODIFIER_VKS = (VK_CONTROL, VK_SHIFT, VK_ALT, VK_LWIN, VK_RWIN)
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -144,10 +148,13 @@ class GlobalHotkey:
 class KeyWatcher:
     def __init__(self, vk: int = VK_C, modifier: int = VK_CONTROL,
                  allow_shift: bool = True,
-                 extra_modifiers: tuple = ()) -> None:
+                 extra_modifiers: tuple = (),
+                 exact: bool = False) -> None:
         self.vk = vk
         self.modifier = modifier
         self.allow_shift = allow_shift
+        # exact: no other Ctrl/Shift/Alt/Win may be held, like RegisterHotKey.
+        self.exact = exact
 
         self.modifiers = tuple([modifier] if modifier else []) + tuple(extra_modifiers)
         self.fired = 0
@@ -171,8 +178,16 @@ class KeyWatcher:
                            for m in self.modifiers)
             except Exception:
                 return
-            down = bool(key) and mods
-            if down and not was_down and (self.allow_shift or not shift):
+            if self.exact:
+                # Fire only when the key itself goes down with exactly the
+                # right modifiers; releasing an extra modifier later does not.
+                down = bool(key)
+                fire = (down and not was_down and mods
+                        and not extra_modifier_down(self.modifiers))
+            else:
+                down = bool(key) and mods
+                fire = down and not was_down
+            if fire and (self.allow_shift or not shift):
                 self.fired += 1
                 try:
                     callback()
@@ -255,6 +270,27 @@ def normalize_vk(vk: int) -> int:
     return MODIFIER_VK_ALIASES.get(vk, vk)
 
 
+def _key_down(vk: int) -> bool:
+    return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def extra_modifier_down(required: tuple) -> bool:
+    """True when Ctrl, Shift, Alt or Win is held but not part of the shortcut.
+
+    RegisterHotKey matches modifiers exactly; the fallbacks use this so that
+    PrtScr does not also fire on Shift+PrtScr or Win+PrtScr.
+    """
+    for vk in ALL_MODIFIER_VKS:
+        if vk in required:
+            continue
+        try:
+            if _key_down(vk):
+                return True
+        except Exception:
+            return False
+    return False
+
+
 class KeySuppressor:
     def __init__(self, vk: int, modifier_vks: tuple = (),
                  callback: Optional[Callable[[], None]] = None) -> None:
@@ -290,15 +326,19 @@ class KeySuppressor:
     def _matches(self) -> bool:
         if self.vk not in self._pressed:
             return False
-        return all(modifier in self._pressed for modifier in self.modifier_vks)
+        if not all(modifier in self._pressed for modifier in self.modifier_vks):
+            return False
+        return not extra_modifier_down(self.modifier_vks)
 
     def _handle_event(self, vk: int, pressed: bool) -> bool:
         vk = normalize_vk(vk)
         if pressed:
+            repeat = vk in self._pressed
             self._pressed.add(vk)
             if self._fired:
                 return vk == self.vk or vk in self.modifier_vks
-            if not self._matches():
+            # Like RegisterHotKey: only a fresh press of the key itself fires.
+            if vk != self.vk or repeat or not self._matches():
                 return False
             self._fired = True
             self.fired += 1
@@ -360,7 +400,8 @@ class HotkeyRegistry:
             if suppressor.start():
                 item["suppressor"] = suppressor
                 continue
-            watcher = KeyWatcher(vk=vk, modifier=0, extra_modifiers=modifier_vks)
+            watcher = KeyWatcher(vk=vk, modifier=0, extra_modifiers=modifier_vks,
+                                 exact=True)
             watcher.start(item["callback"])
             item["watcher"] = watcher
 
