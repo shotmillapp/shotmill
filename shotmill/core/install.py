@@ -32,7 +32,7 @@ from typing import Optional
 
 APP_NAME = "Shotmill"
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
