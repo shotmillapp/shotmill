@@ -956,8 +956,7 @@ class DrawingSession:
             return None
         if self.mode != "frozen" and not self.armed:
             return None
-        if self.tool != "pointer" and not self.armed:
-            return None
+        # Handles and edges resize the region with any tool, as in live mode.
         px, py = int(event.x), int(event.y)
 
         for name, cx, cy in self._handle_points():
