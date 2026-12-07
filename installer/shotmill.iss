@@ -16,7 +16,7 @@
 ;
 ; Per-user installer for Shotmill.exe, no administrator rights needed.
 ; Build with Inno Setup 6:
-;   iscc /DAppVersion=1.0.0 /DSourceExe=<path to Shotmill.exe> installer\shotmill.iss
+;   iscc /DAppVersion=1.0.1 /DSourceExe=<path to Shotmill.exe> installer\shotmill.iss
 ; Paths, the Run value and the mutex must match shotmill/core/install.py.
 
 #ifndef AppVersion
