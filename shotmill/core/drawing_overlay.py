@@ -94,9 +94,65 @@ def no_activate(win) -> None:
         GWL_EXSTYLE = -20
         for hwnd in (win.winfo_id(), int(win.wm_frame(), 16)):
             style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+            if not style & WS_EX_NOACTIVATE:
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
     except Exception:
         pass
+
+
+GW_HWNDNEXT = 2
+DWMWA_CLOAKED = 14
+
+
+def _window_api():
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetTopWindow.restype = wintypes.HWND
+    user32.GetTopWindow.argtypes = [wintypes.HWND]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    return ctypes, wintypes, user32
+
+
+def covered_or_misordered(base, above, own) -> bool:
+    """True if a visible window of another program overlaps ``base`` from
+    above, or if a window in ``above`` is not stacked over ``base``.
+
+    ``base`` is an HWND; ``above`` and ``own`` are sets of HWNDs. Raising windows that are
+    already in order makes them flicker, so callers raise only when this
+    returns True.
+    """
+    ctypes, wintypes, user32 = _window_api()
+    dwm = ctypes.windll.dwmapi
+    rect = wintypes.RECT()
+    user32.GetWindowRect(base, ctypes.byref(rect))
+    missing = set(above)
+    hwnd = user32.GetTopWindow(None)
+    steps = 0
+    while hwnd and steps < 5000:
+        steps += 1
+        if hwnd == base:
+            return bool(missing)
+        if hwnd in missing:
+            missing.discard(hwnd)
+        elif hwnd not in own and user32.IsWindowVisible(hwnd):
+            cloaked = ctypes.c_int(0)
+            dwm.DwmGetWindowAttribute(wintypes.HWND(hwnd), DWMWA_CLOAKED,
+                                      ctypes.byref(cloaked),
+                                      ctypes.sizeof(cloaked))
+            other = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(other))
+            if (not cloaked.value and other.right > rect.left
+                    and other.left < rect.right and other.bottom > rect.top
+                    and other.top < rect.bottom
+                    and other.right > other.left and other.bottom > other.top):
+                return True
+        hwnd = user32.GetWindow(hwnd, GW_HWNDNEXT)
+    return True
 
 TOOLS = [
     ("pointer", 'Move region'),
@@ -466,8 +522,9 @@ class DrawingSession:
             parent.configure(bg=bg or C["surface.1"])
             body = tk.Frame(parent, bg=bg or C["surface.1"])
             body.pack(padx=self._px(2), pady=self._px(2))
-            parent.bind("<Map>", lambda _e, w=parent: round_corners(
-                w, C["border.control"]), add="+")
+            # A Toplevel binding also sees <Map> from every child widget.
+            parent.bind("<Map>", lambda e, w=parent: round_corners(
+                w, C["border.control"]) if e.widget is w else None, add="+")
             return body
         outer = tk.Frame(parent, bg=C["overlay.edge.outer"])
         inner = tk.Frame(outer, bg=C["overlay.edge.inner"])
@@ -1176,6 +1233,31 @@ class DrawingSession:
         except Exception:
             pass
 
+    def _needs_restack(self) -> bool:
+        if sys.platform != "win32":
+            return True
+        try:
+            own = set()
+            for win in (self.surface, self.panel, self.dim, self.cursor_hint,
+                        getattr(self, "style_pop", None),
+                        getattr(self, "tooltip", None)):
+                if win is not None:
+                    own.add(int(win.wm_frame(), 16))
+            above = set()
+            if self.phase == "draw" and self.show_panel:
+                if not self.panel.winfo_ismapped():
+                    return True
+                above.add(int(self.panel.wm_frame(), 16))
+            for win in (getattr(self, "style_pop", None),
+                        getattr(self, "tooltip", None),
+                        self.cursor_hint if self.phase == "select" else None):
+                if win is not None and win.winfo_ismapped():
+                    above.add(int(win.wm_frame(), 16))
+            return covered_or_misordered(int(self.surface.wm_frame(), 16),
+                                         above, own)
+        except Exception:
+            return True
+
     def _keep_panels_on_top(self) -> None:
         if self._closed:
             return
@@ -1195,7 +1277,8 @@ class DrawingSession:
         except Exception:
             pass
         try:
-            self._raise_panel()
+            if self._needs_restack():
+                self._raise_panel()
         except Exception:
             pass
         try:
