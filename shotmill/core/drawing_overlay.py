@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import queue
+import sys
 import time
 import tkinter as tk
 from datetime import datetime
@@ -50,6 +51,35 @@ def exclude_from_capture(win) -> None:
 
         hwnd = int(win.wm_frame(), 16)
         ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+    except Exception:
+        pass
+
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWA_BORDER_COLOR = 34
+DWMWCP_ROUND = 2
+
+
+def rounded_corners_supported() -> bool:
+    try:
+        return sys.platform == "win32" and sys.getwindowsversion().build >= 22000
+    except Exception:
+        return False
+
+
+def round_corners(win, border: str) -> None:
+    """Ask DWM (Windows 11) for rounded corners and a thin border."""
+    try:
+        import ctypes
+
+        hwnd = int(win.wm_frame(), 16)
+        dwm = ctypes.windll.dwmapi
+        pref = ctypes.c_int(DWMWCP_ROUND)
+        dwm.DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+                                  ctypes.byref(pref), ctypes.sizeof(pref))
+        r, g, b = (int(border[i:i + 2], 16) for i in (1, 3, 5))
+        color = ctypes.c_uint(r | (g << 8) | (b << 16))
+        dwm.DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR,
+                                  ctypes.byref(color), ctypes.sizeof(color))
     except Exception:
         pass
 
@@ -118,6 +148,32 @@ HANDLE_CURSORS = {
 def make_icon(name: str, size: int = 22, color: str = None) -> ImageTk.PhotoImage:
     return ImageTk.PhotoImage(
         icon_image(name, size, color or C["text.primary"]))
+
+
+def _luminance(color: str) -> float:
+    try:
+        r, g, b = (int(color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+    except Exception:
+        return 1.0
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def dot_image(fill: str, diameter: float, size: int = 22,
+              ring: Optional[str] = None,
+              outline: Optional[str] = None) -> ImageTk.PhotoImage:
+    """A filled circle centered in a size x size square (drawn at 4x)."""
+    scale = 4
+    big = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(big)
+    center = size * scale / 2
+    if ring:
+        r = (size - 1) * scale / 2
+        draw.ellipse((center - r, center - r, center + r, center + r),
+                     outline=ring, width=2 * scale)
+    r = max(1.0, diameter) * scale / 2
+    draw.ellipse((center - r, center - r, center + r, center + r), fill=fill,
+                 outline=outline, width=scale if outline else 0)
+    return ImageTk.PhotoImage(big.resize((size, size), Image.LANCZOS))
 
 
 class DrawingSession:
@@ -405,6 +461,14 @@ class DrawingSession:
         self._show_cursor_hint(x, y)
 
     def _surface(self, parent, bg: Optional[str] = None):
+        if rounded_corners_supported():
+            # DWM draws the rounded edge, border and shadow on Windows 11.
+            parent.configure(bg=bg or C["surface.1"])
+            body = tk.Frame(parent, bg=bg or C["surface.1"])
+            body.pack(padx=self._px(2), pady=self._px(2))
+            parent.bind("<Map>", lambda _e, w=parent: round_corners(
+                w, C["border.control"]), add="+")
+            return body
         outer = tk.Frame(parent, bg=C["overlay.edge.outer"])
         inner = tk.Frame(outer, bg=C["overlay.edge.inner"])
         body = tk.Frame(inner, bg=bg or C["surface.1"])
@@ -415,15 +479,23 @@ class DrawingSession:
 
     def _icon_button(self, parent, name: str, command=None,
                      size: int = 22, tooltip: str = "", hover: bool = True,
-                     on_enter=None, on_leave=None):
-        icon = make_icon(name, size)
+                     on_enter=None, on_leave=None, primary: bool = False):
+        if primary:
+            fg, base, hover_bg, pressed = (C["text.on_accent"], C["accent"],
+                                           C["accent.hover"], C["accent.pressed"])
+        else:
+            fg, base, hover_bg, pressed = (C["text.primary"], C["surface.2"],
+                                           C["surface.hover"], C["surface.pressed"])
+        icon = make_icon(name, size, fg)
         self._keep(icon)
         btn = tk.Button(parent, image=icon, command=command,
-                        bg=C["surface.2"], activebackground=C["surface.pressed"],
+                        bg=base, activebackground=pressed,
                         bd=self._px(5), relief=tk.FLAT, highlightthickness=0,
                         cursor="hand2")
         btn.image = icon
         btn.icon_name = name
+        btn.base_bg = base
+        btn.hover_bg = hover_bg
 
         def enter(_event, w=btn):
             if tooltip:
@@ -450,13 +522,13 @@ class DrawingSession:
 
     def _hover_on(self, btn) -> None:
         try:
-            btn.configure(bg=C["surface.hover"])
+            btn.configure(bg=getattr(btn, "hover_bg", C["surface.hover"]))
         except Exception:
             pass
 
     def _hover_off(self, btn) -> None:
         try:
-            btn.configure(bg=C["surface.2"])
+            btn.configure(bg=getattr(btn, "base_bg", C["surface.2"]))
         except Exception:
             pass
 
@@ -493,62 +565,59 @@ class DrawingSession:
         grip.bind("<ButtonRelease-1>", self._panel_drag_end)
 
         self.tool_buttons = {}
-        self.tool_marks = {}
+        self._tool_icons = {}
         for key, label in TOOLS:
             if key in EDITOR_ONLY_TOOLS and self.mode != "frozen":
                 continue
             if key == "pointer":
                 label = ('Move region' if self.mode == "frozen"
                          else 'Click-through')
-            holder = tk.Frame(row, bg=C["surface.1"])
+            # The holder is a 1 px ring around the button; it turns accent
+            # for the active tool. Outer size matches the other buttons.
+            holder = tk.Frame(row, bg=C["surface.2"])
             holder.pack(side=tk.LEFT, padx=self._px(1))
             btn = self._icon_button(holder, key,
                                     command=lambda k=key: self.set_tool(k),
                                     tooltip=label, hover=False,
                                     on_enter=lambda w, k=key: self._hover_tool(k),
                                     on_leave=lambda w, k=key: self._unhover_tool(k))
-            btn.pack()
-
-            mark = tk.Frame(btn, bg=C["accent"], height=self._px(2), width=self._px(14))
+            btn.configure(bd=self._px(5) - self._px(1))
+            btn.pack(padx=self._px(1), pady=self._px(1))
+            btn.holder = holder
+            active_icon = make_icon(key, color=C["selection.mark"])
+            self._keep(active_icon)
             self.tool_buttons[key] = btn
-            self.tool_marks[key] = mark
+            self._tool_icons[key] = (btn.image, active_icon)
 
         self._sep(row)
 
-        swatch = tk.Frame(row, bg=C["surface.2"], width=self._px(32), height=self._px(32))
-        swatch.pack(side=tk.LEFT, padx=self._px(1))
-        swatch.pack_propagate(False)
-        self.color_btn = tk.Frame(swatch, bg=self.color, width=self._px(14), height=self._px(14),
-                                  cursor="hand2")
-        self.color_btn.place(relx=0.5, rely=0.5, anchor="center")
-        self.color_btn.bind("<Button-1>", lambda e: self.cycle_color())
-        self.color_btn.bind("<Button-3>", lambda e: self.pick_color())
-        self.color_btn.bind("<Enter>",
-                            lambda e, w=self.color_btn: self._hint_show(
-                                f"Color {self.color}\nLeft-click for next color\nRight-click to choose a color", w))
-        self.color_btn.bind("<Leave>", lambda e: self._hint_hide())
-
-        self.width_btn = tk.Label(row, text=str(self.width), width=3,
-                                  bg=C["surface.2"], fg=C["text.primary"],
-                                  font=tk_font(13, bold=True, mono=True),
-                                  cursor="hand2", bd=0, highlightthickness=0)
-        self.width_btn.pack(side=tk.LEFT, padx=self._px(1), ipady=self._px(6))
-        self.width_btn.bind("<Button-1>", lambda e: self.cycle_width())
-        self.width_btn.bind("<Enter>",
-                            lambda e, w=self.width_btn: self._hint_show(
-                                f"Stroke width {self.width} px\nClick for next width", w))
-        self.width_btn.bind("<Leave>", lambda e: self._hint_hide())
+        self.style_btn = self._icon_button(
+            row, "palette", command=self.toggle_style_popover,
+            tooltip=('Color and width\nScroll to change width'))
+        self.style_btn.pack(side=tk.LEFT, padx=self._px(1))
+        self.style_btn.bind("<MouseWheel>", self._on_style_wheel)
+        self.style_btn.bind("<Button-3>", lambda e: self.pick_color())
+        self.style_pop = None
+        self._refresh_swatch()
 
         self._sep(row)
 
-        actions = [("undo", 'Undo stroke', self.undo)]
-        if self.mode == "frozen":
-            actions.append(("region", 'Select again', self.reset_selection))
-        actions.append(("trash", 'Clear annotations', self.clear_strokes))
-        actions.append(("check", 'Copy and save (Ctrl+C)', self.handle_ctrl_c))
-        actions.append(("close", 'Cancel screenshot (Esc)', self.cancel_session))
-        for icon_name, label, command in actions:
+        for icon_name, label, command in (
+                ("undo", 'Undo stroke (Ctrl+Z)', self.undo),
+                ("trash", 'Clear annotations', self.clear_strokes)):
             btn = self._icon_button(row, icon_name, command=command, tooltip=label)
+            btn.pack(side=tk.LEFT, padx=self._px(1))
+
+        self._sep(row)
+
+        finish = []
+        if self.mode == "frozen":
+            finish.append(("region", 'Select again', self.reset_selection, False))
+        finish.append(("check", 'Done: copy and save (Ctrl+C)', self.handle_ctrl_c, True))
+        finish.append(("close", 'Cancel screenshot (Esc)', self.cancel_session, False))
+        for icon_name, label, command, primary in finish:
+            btn = self._icon_button(row, icon_name, command=command, tooltip=label,
+                                    primary=primary)
             btn.pack(side=tk.LEFT, padx=self._px(1))
 
         self.panel.bind("<Control-c>", lambda e: self.handle_ctrl_c())
@@ -664,24 +733,26 @@ class DrawingSession:
     def _apply_tool_state(self) -> None:
         for key, btn in getattr(self, "tool_buttons", {}).items():
             active = key == self.tool
+            hovered = getattr(self, "_hover_tool_key", None) == key
             if active:
-                bg = C["selection.bg"]
-            elif getattr(self, "_hover_tool_key", None) == key:
-                bg = C["surface.hover"]
+                bg, pressed = C["selection.bg"], C["surface.pressed"]
+            elif hovered:
+                bg, pressed = C["surface.hover"], C["surface.pressed"]
             else:
-                bg = C["surface.2"]
+                bg, pressed = C["surface.2"], C["surface.pressed"]
+            ring = C["selection.mark"] if active else bg
+            normal_icon, active_icon = self._tool_icons[key]
+            image = active_icon if active else normal_icon
             try:
                 if str(btn.cget("bg")) != bg:
-                    btn.configure(bg=bg)
+                    btn.configure(bg=bg, activebackground=pressed)
+                if str(btn.holder.cget("bg")) != ring:
+                    btn.holder.configure(bg=ring)
+                if btn.image is not image:
+                    btn.configure(image=image)
+                    btn.image = image
             except Exception:
                 pass
-            mark = self.tool_marks.get(key)
-            if mark is None:
-                continue
-            if active:
-                mark.place(relx=0.5, rely=1.0, anchor="s", y=-self._px(1))
-            elif mark.winfo_ismapped():
-                mark.place_forget()
 
     def _canvas_origin(self) -> Tuple[int, int]:
         if self.mode == "frozen" or self.phase == "select" or not self.region:
@@ -707,6 +778,7 @@ class DrawingSession:
                 except Exception:
                     pass
             self.panel.withdraw()
+            self.hide_style_popover()
 
             try:
                 self.master.after(40, self._show_hint_at_pointer)
@@ -1045,6 +1117,7 @@ class DrawingSession:
         place_window(self.panel, pw, ph, int(left), int(top))
 
     def _panel_drag_start(self, event) -> None:
+        self.hide_style_popover()
         geo = self.panel.winfo_geometry()
         try:
             parts = geo.replace("-", "+-").split("+")
@@ -1095,6 +1168,8 @@ class DrawingSession:
         except Exception:
             pass
         try:
+            if self.style_popover_open():
+                self.style_pop.lift()
             tooltip = getattr(self, "tooltip", None)
             if tooltip is not None and tooltip.winfo_ismapped():
                 tooltip.lift()
@@ -1112,6 +1187,8 @@ class DrawingSession:
             return
         try:
             no_activate(self.panel)
+            if getattr(self, "style_pop", None) is not None:
+                no_activate(self.style_pop)
             tooltip = getattr(self, "tooltip", None)
             if tooltip is not None:
                 no_activate(tooltip)
@@ -1140,6 +1217,7 @@ class DrawingSession:
 
     def set_tool(self, tool: str) -> None:
         self.tool = tool
+        self.hide_style_popover()
 
         if self._input is not None:
             self._commit_text()
@@ -1165,38 +1243,155 @@ class DrawingSession:
         self._refresh_swatch()
 
     def _refresh_swatch(self) -> None:
+        btn = getattr(self, "style_btn", None)
+        if btn is None:
+            return
+        color = self.color
+        outline = C["border.control"] if _luminance(color) < 0.25 else None
+        image = dot_image(color, min(20, 4 + self.width), outline=outline)
         try:
-            self.color_btn.configure(bg=self.color)
+            btn.configure(image=image)
+            btn.image = image
         except Exception:
             pass
-
-    def cycle_color(self) -> None:
-        palette = [C["accent"], *PALETTE]
-        lowered = [item.lower() for item in palette]
-        try:
-            index = lowered.index(self.color.lower())
-        except ValueError:
-            index = -1
-        self.set_color(palette[(index + 1) % len(palette)])
+        self._refresh_style_popover()
 
     def pick_color(self) -> None:
+        self.hide_style_popover()
         chosen = colorchooser.askcolor(color=self.color, parent=self.panel)
         if chosen and chosen[1]:
             self.set_color(chosen[1])
 
     def set_width(self, value: int) -> None:
         self.width = max(1, int(value))
-        try:
-            self.width_btn.configure(text=str(self.width))
-        except Exception:
-            pass
+        self._refresh_swatch()
 
-    def cycle_width(self) -> None:
+    def step_width(self, step: int) -> None:
         try:
             index = WIDTHS.index(self.width)
         except ValueError:
-            index = -1
-        self.set_width(WIDTHS[(index + 1) % len(WIDTHS)])
+            index = min(range(len(WIDTHS)), key=lambda i: abs(WIDTHS[i] - self.width))
+        index = max(0, min(len(WIDTHS) - 1, index + step))
+        self.set_width(WIDTHS[index])
+
+    def _on_style_wheel(self, event) -> None:
+        self.step_width(1 if event.delta > 0 else -1)
+
+    def _build_style_popover(self) -> None:
+        pop = tk.Toplevel(self.master)
+        pop.overrideredirect(True)
+        pop.attributes("-topmost", True)
+        exclude_from_capture(pop)
+        no_activate(pop)
+        pop.withdraw()
+        body = self._surface(pop)
+        self.style_pop = pop
+        self._color_chips = []
+        self._width_chips = []
+
+        colors = tk.Frame(body, bg=C["surface.1"])
+        colors.pack(padx=self._px(6), pady=(self._px(6), self._px(2)), anchor="w")
+        for color in (C["accent"], *PALETTE):
+            chip = tk.Button(colors, command=lambda c=color: self.set_color(c),
+                             bg=C["surface.1"], activebackground=C["surface.pressed"],
+                             bd=self._px(5), relief=tk.FLAT, highlightthickness=0,
+                             cursor="hand2")
+            chip.pack(side=tk.LEFT, padx=self._px(1))
+            chip.bind("<Enter>", lambda e, w=chip: self._hover_on(w))
+            chip.bind("<Leave>", lambda e, w=chip: self._hover_off(w))
+            chip.base_bg = C["surface.1"]
+            self._color_chips.append((color, chip))
+        custom = self._icon_button(colors, "palette", command=self.pick_color,
+                                   tooltip='Other color')
+        custom.pack(side=tk.LEFT, padx=(self._px(4), self._px(1)))
+
+        widths = tk.Frame(body, bg=C["surface.1"])
+        widths.pack(padx=self._px(6), pady=(self._px(2), self._px(6)), anchor="w")
+        for value in WIDTHS:
+            chip = tk.Button(widths, command=lambda v=value: self.set_width(v),
+                             bg=C["surface.1"], activebackground=C["surface.pressed"],
+                             bd=self._px(5), relief=tk.FLAT, highlightthickness=0,
+                             cursor="hand2")
+            chip.pack(side=tk.LEFT, padx=self._px(1))
+            chip.bind("<Enter>", lambda e, w=chip, v=value: (
+                self._hover_on(w), self._hint_show(f"{v} px", w)))
+            chip.bind("<Leave>", lambda e, w=chip: (
+                self._hover_off(w), self._hint_hide()))
+            chip.bind("<MouseWheel>", self._on_style_wheel)
+            self._width_chips.append((value, chip))
+
+        for widget in (pop, body):
+            widget.bind("<Escape>", lambda e: self.handle_escape())
+
+    def _refresh_style_popover(self) -> None:
+        if getattr(self, "style_pop", None) is None:
+            return
+        current = self.color.lower()
+        for color, chip in self._color_chips:
+            selected = color.lower() == current
+            outline = C["border.control"] if _luminance(color) < 0.25 else None
+            image = dot_image(color, 14, ring=C["text.primary"] if selected else None,
+                              outline=outline)
+            chip.configure(image=image)
+            chip.image = image
+        for value, chip in self._width_chips:
+            selected = value == self.width
+            base = C["selection.bg"] if selected else C["surface.1"]
+            hover = C["surface.hover"]
+            dot = C["selection.mark"] if selected else C["text.primary"]
+            image = dot_image(dot, min(20, 2 + value))
+            chip.configure(image=image, bg=base)
+            chip.image = image
+            chip.base_bg = base
+            chip.hover_bg = hover
+
+    def toggle_style_popover(self) -> None:
+        pop = getattr(self, "style_pop", None)
+        if pop is not None and pop.winfo_ismapped():
+            self.hide_style_popover()
+            return
+        self._hint_hide()
+        if pop is None:
+            self._build_style_popover()
+            pop = self.style_pop
+        self._refresh_style_popover()
+        self._position_style_popover()
+        pop.deiconify()
+        no_activate(pop)
+        pop.lift()
+
+    def _position_style_popover(self) -> None:
+        pop = self.style_pop
+        pop.update_idletasks()
+        w, h = pop.winfo_reqwidth(), pop.winfo_reqheight()
+        bx = self.style_btn.winfo_rootx()
+        px_, py_ = self.panel.winfo_rootx(), self.panel.winfo_rooty()
+        ph = self.panel.winfo_height()
+        gap = self._px(6)
+        wa_left, wa_top, wa_right, wa_bottom = self._work_area(px_, py_)
+        left = bx - self._px(8)
+        top = py_ + ph + gap
+        if top + h > wa_bottom:
+            top = py_ - gap - h
+        left = max(wa_left, min(left, wa_right - w))
+        top = max(wa_top, min(top, wa_bottom - h))
+        place_window(pop, w, h, int(left), int(top))
+
+    def style_popover_open(self) -> bool:
+        pop = getattr(self, "style_pop", None)
+        try:
+            return pop is not None and bool(pop.winfo_ismapped())
+        except Exception:
+            return False
+
+    def hide_style_popover(self) -> None:
+        pop = getattr(self, "style_pop", None)
+        if pop is None:
+            return
+        try:
+            pop.withdraw()
+        except Exception:
+            pass
 
     def undo(self) -> None:
         if self._input is not None:
@@ -1236,6 +1431,7 @@ class DrawingSession:
         return (max(rx, min(x, rx + rw - 1)), max(ry, min(y, ry + rh - 1)))
 
     def on_press(self, event) -> None:
+        self.hide_style_popover()
         try:
             self._press(event)
         finally:
@@ -2202,6 +2398,9 @@ class DrawingSession:
 
         if time.monotonic() < self._esc_guard_until:
             return
+        if self.style_popover_open():
+            self.hide_style_popover()
+            return
         if self._input is not None:
             self._cancel_text()
             return
@@ -2259,7 +2458,8 @@ class DrawingSession:
             except Exception:
                 pass
             self._key_watcher = None
-        for widget in (self.surface, self.panel, getattr(self, "dim", None),
+        for widget in (self.surface, self.panel, getattr(self, "style_pop", None),
+                       getattr(self, "dim", None),
                        getattr(self, "cursor_hint", None),
                        getattr(self, "tooltip", None)):
             if widget is None:
