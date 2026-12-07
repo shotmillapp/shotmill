@@ -29,6 +29,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 from . import clipboard
 from .capture import ScreenCapture
+from .foreground import foreground_window, restore_foreground
 from .hotkeys import MOD_CONTROL, GlobalHotkey, HotkeyManager, KeyWatcher
 from .icons import icon_image
 from .strokes import (Stroke, StrokeStore, apply_blur, arrow_outline,
@@ -252,6 +253,7 @@ class DrawingSession:
         show_panel: bool = True,
         armed: bool = False,
     ) -> None:
+        self._previous_foreground = foreground_window()
         self.master = master
         self.vx, self.vy, self.vw, self.vh = virtual_rect
         self.store = store
@@ -2540,6 +2542,7 @@ class DrawingSession:
             except Exception:
                 pass
             self._key_watcher = None
+        restore_foreground(self._previous_foreground)
         for widget in (self.surface, self.panel, getattr(self, "style_pop", None),
                        getattr(self, "dim", None),
                        getattr(self, "cursor_hint", None),
