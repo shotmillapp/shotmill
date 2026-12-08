@@ -21,6 +21,7 @@ from typing import Optional, Tuple
 
 from PIL import Image, ImageTk
 
+from .foreground import foreground_window, restore_foreground
 from .theme import COLORS, px, tk_font
 from .window_geometry import place_window
 
@@ -82,6 +83,7 @@ def select_region(
     hint: str = 'Drag to select a region. Release to confirm or press Esc to cancel',
 ) -> Optional[Rect]:
     vx, vy, vw, vh = virtual_rect
+    previous = foreground_window()
     win = tk.Toplevel(master)
     win.overrideredirect(True)
     place_window(win, vw, vh, vx, vy)
@@ -174,6 +176,7 @@ def select_region(
         close()
 
     def close():
+        restore_foreground(previous)
         try:
             win.destroy()
         except Exception:
