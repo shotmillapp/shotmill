@@ -42,6 +42,7 @@ from .window_geometry import (place_window, point_dpi, primary_work_area,
 C = theme_colors("overlay")
 
 COLOR_KEY = "#FF00FF"
+DIM_ALPHA = 0.5
 
 WDA_EXCLUDEFROMCAPTURE = 0x11
 
@@ -85,6 +86,7 @@ def round_corners(win, border: str) -> None:
         pass
 
 WS_EX_NOACTIVATE = 0x08000000
+WS_EX_TRANSPARENT = 0x00000020
 
 
 def no_activate(win) -> None:
@@ -97,6 +99,22 @@ def no_activate(win) -> None:
             style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             if not style & WS_EX_NOACTIVATE:
                 user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+    except Exception:
+        pass
+
+
+def click_through(win) -> None:
+    """Let mouse clicks pass through the window."""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        GWL_EXSTYLE = -20
+        for hwnd in (win.winfo_id(), int(win.wm_frame(), 16)):
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            wanted = style | WS_EX_TRANSPARENT
+            if style != wanted:
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, wanted)
     except Exception:
         pass
 
@@ -377,41 +395,86 @@ class DrawingSession:
             pass
 
     def _build_dim(self) -> None:
+        """Live mode: a dim layer with a hole over the region, and a frame
+        drawn just outside it. Both let clicks through and stay out of the
+        recording."""
         self.dim = None
         self.dim_canvas = None
         self.dim_photo = None
+        self.frame = None
+        self.frame_canvas = None
         if self.mode == "frozen":
             return
-        self.dim = tk.Toplevel(self.master)
-        self.dim.overrideredirect(True)
-        self.dim.attributes("-topmost", True)
+        self.dim, self.dim_canvas = self._layer_window()
         place_window(self.dim, self.vw, self.vh, self.vx, self.vy)
-        self.dim_canvas = tk.Canvas(self.dim, bg=COLOR_KEY, highlightthickness=0, bd=0)
-        self.dim_canvas.pack(fill="both", expand=True)
         try:
-            self.dim.attributes("-transparentcolor", COLOR_KEY)
+            self.dim.attributes("-alpha", DIM_ALPHA)
+        except Exception:
+            pass
+        self.frame, self.frame_canvas = self._layer_window()
+
+    def _layer_window(self):
+        win = tk.Toplevel(self.master)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        canvas = tk.Canvas(win, bg=COLOR_KEY, highlightthickness=0, bd=0)
+        canvas.pack(fill="both", expand=True)
+        try:
+            win.attributes("-transparentcolor", COLOR_KEY)
+        except Exception:
+            pass
+        return win, canvas
+
+    def _show_layer(self, win) -> None:
+        if not win.winfo_ismapped():
+            win.deiconify()
+        win.update_idletasks()
+        exclude_from_capture(win)
+        no_activate(win)
+        click_through(win)
+        try:
+            win.lower(self.surface)
         except Exception:
             pass
 
+    def _frame_width(self) -> int:
+        return max(3, self._px(3))
+
     def _update_dim(self) -> None:
         if self.mode != "frozen":
-            canvas = self.dim_canvas
-            if canvas is None:
+            if self.dim is None or self.frame is None:
                 return
-            canvas.delete("dim")
+            self.dim_canvas.delete("dim")
+            self.frame_canvas.delete("frame")
             if not self.region:
-                return
-            if self.mode == "live":
+                self.dim.withdraw()
+                self.frame.withdraw()
                 return
             rx, ry, rw, rh = self.region
             x0 = rx - self.vx
             y0 = ry - self.vy
-            x1 = x0 + rw
-            y1 = y0 + rh
-            canvas.create_rectangle(0, 0, self.vw, y0, fill="black", stipple="gray50", tags="dim")
-            canvas.create_rectangle(0, y1, self.vw, self.vh, fill="black", stipple="gray50", tags="dim")
-            canvas.create_rectangle(0, y0, x0, y1, fill="black", stipple="gray50", tags="dim")
-            canvas.create_rectangle(x1, y0, self.vw, y1, fill="black", stipple="gray50", tags="dim")
+            self.dim_canvas.create_rectangle(0, 0, self.vw, self.vh, fill=C["overlay.dim"],
+                                             outline="", tags="dim")
+            self.dim_canvas.create_rectangle(x0, y0, x0 + rw, y0 + rh, fill=COLOR_KEY,
+                                             outline="", tags="dim")
+            self._show_layer(self.dim)
+
+            t = self._frame_width()
+            b = max(1, round(t / 3))
+            fw, fh = rw + 2 * t, rh + 2 * t
+            place_window(self.frame, fw, fh, rx - t, ry - t)
+            self.frame_canvas.configure(width=fw, height=fh)
+            c = self.frame_canvas
+            c.create_rectangle(0, 0, fw, fh, fill=C["overlay.edge.outer"],
+                               outline="", tags="frame")
+            c.create_rectangle(b, b, fw - b, fh - b, fill=C["overlay.edge.inner"],
+                               outline="", tags="frame")
+            c.create_rectangle(t - b, t - b, fw - t + b, fh - t + b,
+                               fill=C["overlay.edge.outer"], outline="", tags="frame")
+            c.create_rectangle(t, t, t + rw, t + rh, fill=COLOR_KEY,
+                               outline="", tags="frame")
+            self._show_layer(self.frame)
             return
 
         canvas = self.canvas
@@ -925,8 +988,11 @@ class DrawingSession:
         w = self.region[2]
         h = self.region[3]
         cx, cy = self._to_canvas(self.region[0], self.region[1])
-        self._draw_win_dash_rect(cx, cy, w, h, self._border_items)
-        self._draw_size_label(cx, cy, w, h, self._border_items)
+        if self.mode == "frozen":
+            self._draw_win_dash_rect(cx, cy, w, h, self._border_items)
+            self._draw_size_label(cx, cy, w, h, self._border_items)
+        # In live mode the frame layer draws the border outside the region,
+        # so it never ends up in the recording.
         self._draw_handles(self._border_items)
 
     def _handle_points(self) -> List[Tuple[str, int, int]]:
@@ -1099,9 +1165,7 @@ class DrawingSession:
             GWL_EXSTYLE = -20
             WS_EX_TRANSPARENT = 0x00000020
             user32 = ctypes.windll.user32
-            for widget in (self.surface, self.dim):
-                if widget is None:
-                    continue
+            for widget in (self.surface,):
                 for hwnd in (widget.winfo_id(), int(widget.wm_frame(), 16)):
                     style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
                     if enabled:
@@ -1204,8 +1268,9 @@ class DrawingSession:
     def _raise_panel(self) -> None:
         show = self.phase == "draw" and self.show_panel
         try:
-            if self.dim is not None:
-                self.dim.lower(self.surface)
+            for layer in (self.dim, self.frame):
+                if layer is not None and layer.winfo_ismapped():
+                    layer.lower(self.surface)
         except Exception:
             pass
         try:
@@ -1239,7 +1304,8 @@ class DrawingSession:
             return True
         try:
             own = set()
-            for win in (self.surface, self.panel, self.dim, self.cursor_hint,
+            for win in (self.surface, self.panel, self.dim, self.frame,
+                        self.cursor_hint,
                         getattr(self, "style_pop", None),
                         getattr(self, "tooltip", None)):
                 if win is not None:
@@ -2545,6 +2611,7 @@ class DrawingSession:
         restore_foreground(self._previous_foreground)
         for widget in (self.surface, self.panel, getattr(self, "style_pop", None),
                        getattr(self, "dim", None),
+                       getattr(self, "frame", None),
                        getattr(self, "cursor_hint", None),
                        getattr(self, "tooltip", None)):
             if widget is None:
