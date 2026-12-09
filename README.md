@@ -62,4 +62,4 @@ python tests\check_ffmpeg.py vendor\ffmpeg\ffmpeg.exe
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
-The build produces `dist\Shotmill.exe`. To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=1.0.2 installer\shotmill.iss`, which writes `out\Shotmill-Setup.exe`. For a local test build without the minimal FFmpeg, pass `-AllowImageioFFmpeg` to `build.ps1`. Do not distribute such a build. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).
+The build produces `dist\Shotmill.exe`. To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=1.0.3 installer\shotmill.iss`, which writes `out\Shotmill-Setup.exe`. For a local test build without the minimal FFmpeg, pass `-AllowImageioFFmpeg` to `build.ps1`. Do not distribute such a build. See [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).
