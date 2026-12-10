@@ -79,9 +79,16 @@ class ScreenCapture:
 
     def grab(self, region: Optional[Rect] = None,
              dxgi_timeout_ms: int = 250,
-             with_cursor: bool = False) -> Image.Image:
+             with_cursor: bool = False,
+             reuse_last_frame: bool = False) -> Image.Image:
+        """Capture the screen.
+
+        A single capture (a screenshot) uses DXGI only when it delivers a new
+        desktop image, and GDI otherwise. Recording passes
+        reuse_last_frame=True: between frames an unchanged screen is normal,
+        and the last DXGI frame is reused."""
         if self._dxgi is not None and not self._dxgi_failed:
-            image = self._grab_dxgi(region, dxgi_timeout_ms)
+            image = self._grab_dxgi(region, dxgi_timeout_ms, reuse_last_frame)
             if image is not None:
                 self.mode = "dxgi"
                 return self._with_cursor(image, region, with_cursor)
@@ -99,14 +106,16 @@ class ScreenCapture:
             return image
 
     def _grab_dxgi(self, region: Optional[Rect],
-                   timeout_ms: int = 250) -> Optional[Image.Image]:
+                   timeout_ms: int = 250,
+                   reuse_last_frame: bool = False) -> Optional[Image.Image]:
         capture = self._dxgi
         if capture is None:
             return None
         try:
             if region is not None and not capture.contains(region):
                 return None
-            image = capture.grab(region, timeout_ms=timeout_ms)
+            image = capture.grab(region, timeout_ms=timeout_ms,
+                                 reuse_last_frame=reuse_last_frame)
         except Exception as exc:
             self.dxgi_error = str(exc)
             image = None

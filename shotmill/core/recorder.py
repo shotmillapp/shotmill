@@ -143,7 +143,8 @@ class Recorder:
                     continue
 
                 img = self._capture.grab(self.region, dxgi_timeout_ms=15,
-                                         with_cursor=True)
+                                         with_cursor=True,
+                                         reuse_last_frame=True)
                 if img.width != target_w or img.height != target_h:
                     img = img.resize((target_w, target_h), Image.BILINEAR)
                 self._write(img.tobytes())
