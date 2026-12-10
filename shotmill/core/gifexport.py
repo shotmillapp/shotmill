@@ -363,7 +363,8 @@ def record_gif(
             active = time.time() - started - (control.paused_seconds if control else 0.0)
             if deadline is not None and active >= seconds:
                 break
-            img = cap.grab(region, dxgi_timeout_ms=15, with_cursor=True)
+            img = cap.grab(region, dxgi_timeout_ms=15, with_cursor=True,
+                           reuse_last_frame=True)
             if img is None:
                 break
             if img.width != width or img.height != height:

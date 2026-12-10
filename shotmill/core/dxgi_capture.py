@@ -175,7 +175,10 @@ def _com_release(ptr) -> None:
 
 class DxgiCapture:
     BLACK_FRAME_ERROR = "DXGI returned a black frame"
+    NO_NEW_IMAGE_ERROR = "DXGI has no new desktop image"
+
     def __init__(self) -> None:
+        self._no_new_image = False
         self._lock = threading.Lock()
         self._device = ctypes.c_void_p()
         self._context = ctypes.c_void_p()
@@ -352,14 +355,25 @@ class DxgiCapture:
 
     def grab(self, region: Optional[Rect] = None,
              timeout_ms: int = 250,
-             retries: int = 3) -> Optional[Image.Image]:
+             retries: int = 3,
+             reuse_last_frame: bool = True) -> Optional[Image.Image]:
+        """Return the desktop image, or None.
+
+        With reuse_last_frame=False, only a frame whose desktop image changed
+        since the last grab is used. When DXGI reports no change, None is
+        returned so that the caller can capture another way: the duplication
+        does not always report changes, and an old frame would show the
+        screen as it was at an earlier grab."""
         with self._lock:
             if not self._ready:
                 return None
             array = None
             for attempt in range(max(1, retries)):
-                frame = self._grab_frame(timeout_ms)
+                frame = self._grab_frame(timeout_ms,
+                                         new_image_only=not reuse_last_frame)
                 if frame is None:
+                    if self._no_new_image:
+                        break
                     if attempt + 1 < retries:
                         time.sleep(0.05)
                     continue
@@ -371,9 +385,11 @@ class DxgiCapture:
                     break
                 array = frame
                 break
-            if array is None:
+            if array is None and reuse_last_frame:
                 array = self._last_full
             if array is None:
+                if self._no_new_image:
+                    self.error = self.NO_NEW_IMAGE_ERROR
                 return None
             self.error = None
             return self._image_from(array, region)
@@ -385,7 +401,13 @@ class DxgiCapture:
         except Exception:
             return False
 
-    def _grab_frame(self, timeout_ms: int) -> Optional[Image.Image]:
+    def _grab_frame(self, timeout_ms: int,
+                    new_image_only: bool = False) -> Optional[Image.Image]:
+        """Acquire the next frame. On a timeout the desktop has not changed
+        since the last frame, so the last frame is returned, unless
+        new_image_only is set: then None is returned and _no_new_image is set,
+        as it is for a frame that only moved the mouse pointer."""
+        self._no_new_image = False
         acquire = _method(self._duplication, V_IDXGI_DUPLICATION_ACQUIRE_NEXT_FRAME,
                           HRESULT, wintypes.UINT,
                           ctypes.POINTER(DXGI_OUTDUPL_FRAME_INFO),
@@ -398,6 +420,9 @@ class DxgiCapture:
         hr = acquire(timeout_ms, ctypes.byref(frame_info), ctypes.byref(texture))
         if hr != S_OK:
             if hr == DXGI_ERROR_WAIT_TIMEOUT:
+                if new_image_only:
+                    self._no_new_image = True
+                    return None
                 return self._last_full
             if hr in (DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE):
                 self.error = f"lost access to desktop frames: {hr:#x}"
@@ -407,9 +432,15 @@ class DxgiCapture:
             else:
                 self.error = f"AcquireNextFrame: {hr:#x}"
             return None
+        if new_image_only and frame_info.LastPresentTime == 0:
+            _com_release(texture)
+            release()
+            self._no_new_image = True
+            return None
         try:
             image = self._read_texture(texture)
         finally:
+            _com_release(texture)
             release()
         if image is not None and not self._is_blank(image):
             self._last_full = image
