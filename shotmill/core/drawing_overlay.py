@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 from . import clipboard
 from .capture import ScreenCapture
-from .foreground import foreground_window, restore_foreground
+from .foreground import app_foreground, foreground_window, restore_foreground
 from .hotkeys import MOD_CONTROL, GlobalHotkey, HotkeyManager, KeyWatcher
 from .icons import icon_image
 from .strokes import (Stroke, StrokeStore, apply_blur, arrow_outline,
@@ -2464,6 +2464,9 @@ class DrawingSession:
         self.close()
 
     def _poll_hotkey(self) -> None:
+        current = app_foreground()
+        if current:
+            self._previous_foreground = current
         try:
             while True:
                 code = self._hotkey_queue.get_nowait()
