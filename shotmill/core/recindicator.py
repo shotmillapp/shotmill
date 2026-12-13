@@ -21,7 +21,7 @@ from typing import Callable, Optional, Tuple
 
 from PIL import ImageTk
 
-from .drawing_overlay import exclude_from_capture
+from .drawing_overlay import exclude_from_capture, no_activate
 from .icons import icon_image
 from .theme import px, theme_colors, tk_font
 from .window_geometry import place_window, primary_work_area, work_area
@@ -202,6 +202,7 @@ class RecordIndicator:
             place_window(self.tooltip, self.tooltip.winfo_reqwidth(),
                          self.tooltip.winfo_reqheight(), int(x), int(y))
             self.tooltip.deiconify()
+            no_activate(self.tooltip)
             self.tooltip.lift()
         except Exception:
             pass
@@ -295,6 +296,9 @@ class RecordIndicator:
             left, top = self._position(width, height, vx, vy, vw, vh, region)
             place_window(self.win, width, height, int(left), int(top))
             self.win.deiconify()
+            # Clicking Start, Pause or Stop must not take the foreground from
+            # the app being recorded.
+            no_activate(self.win)
             self.raise_top()
         except Exception:
             pass

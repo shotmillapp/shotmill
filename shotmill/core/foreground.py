@@ -120,6 +120,45 @@ def foreground_window() -> Optional[int]:
         return None
 
 
+_API = None
+
+
+def _shared_api():
+    global _API
+    if _API is None:
+        _API = _Win32()
+    return _API
+
+
+def app_foreground(api=None) -> Optional[int]:
+    """The foreground window if it is an app window of another process.
+
+    Overlays poll this while they are open, so that closing them hands the
+    foreground back to the app the user used last, not to the one that was
+    active when the overlay opened."""
+    if api is None and sys.platform != "win32":
+        return None
+    try:
+        api = api or _shared_api()
+        hwnd = api.foreground()
+        if hwnd and api.pid(hwnd) != os.getpid() and api.is_app_window(hwnd):
+            return hwnd
+    except Exception:
+        pass
+    return None
+
+
+def owns_foreground(hwnd: Optional[int], api=None) -> bool:
+    """True when `hwnd` is the foreground window."""
+    if not hwnd or (api is None and sys.platform != "win32"):
+        return False
+    try:
+        api = api or _shared_api()
+        return int(api.foreground() or 0) == int(hwnd)
+    except Exception:
+        return False
+
+
 def restore_foreground(previous: Optional[int], api=None) -> bool:
     """If one of our windows has the foreground, hand it to `previous`.
 
