@@ -194,6 +194,7 @@ class DxgiCapture:
         self.device_name = ""
         self.warm = False
         self._last_full = None
+        self._reduplicated_at = 0.0
         self._init()
 
     def _init(self) -> None:
@@ -337,6 +338,36 @@ class DxgiCapture:
         self._duplication = duplication
         return True
 
+    def restart(self) -> bool:
+        """Create the duplication again. A duplication that ran for a long
+        time can stop reporting desktop changes; a new one starts with the
+        current desktop image."""
+        with self._lock:
+            if not self._ready:
+                return False
+            return self._reduplicate(force=True)
+
+    def _reduplicate(self, force: bool = False) -> bool:
+        """Replace the duplication, at most once a second unless forced.
+
+        The old duplication is released first: after ACCESS_LOST it is
+        invalid. If a new one cannot be created yet (a secure desktop or a
+        mode change still in progress), a later frame tries again."""
+        now = time.monotonic()
+        if not force and now - self._reduplicated_at < 1.0:
+            return False
+        self._reduplicated_at = now
+        if not self._output.value:
+            return False
+        _com_release(self._duplication)
+        self._duplication = ctypes.c_void_p()
+        self._last_full = None
+        if not self._duplicate():
+            self._ready = True
+            return False
+        self.error = None
+        return True
+
     @property
     def available(self) -> bool:
         return self._ready
@@ -356,7 +387,7 @@ class DxgiCapture:
     def grab(self, region: Optional[Rect] = None,
              timeout_ms: int = 250,
              retries: int = 3,
-             reuse_last_frame: bool = True) -> Optional[Image.Image]:
+             reuse_last_frame: bool = False) -> Optional[Image.Image]:
         """Return the desktop image, or None.
 
         With reuse_last_frame=False, only a frame whose desktop image changed
@@ -408,6 +439,9 @@ class DxgiCapture:
         new_image_only is set: then None is returned and _no_new_image is set,
         as it is for a frame that only moved the mouse pointer."""
         self._no_new_image = False
+        if not self._duplication.value and not self._reduplicate():
+            self.error = self.error or "no desktop duplication"
+            return None
         acquire = _method(self._duplication, V_IDXGI_DUPLICATION_ACQUIRE_NEXT_FRAME,
                           HRESULT, wintypes.UINT,
                           ctypes.POINTER(DXGI_OUTDUPL_FRAME_INFO),
@@ -417,7 +451,9 @@ class DxgiCapture:
 
         frame_info = DXGI_OUTDUPL_FRAME_INFO()
         texture = ctypes.c_void_p()
-        hr = acquire(timeout_ms, ctypes.byref(frame_info), ctypes.byref(texture))
+        # HRESULT is signed; the DXGI error constants are unsigned.
+        hr = acquire(timeout_ms, ctypes.byref(frame_info),
+                     ctypes.byref(texture)) & 0xFFFFFFFF
         if hr != S_OK:
             if hr == DXGI_ERROR_WAIT_TIMEOUT:
                 if new_image_only:
@@ -427,8 +463,7 @@ class DxgiCapture:
             if hr in (DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE):
                 self.error = f"lost access to desktop frames: {hr:#x}"
                 if hr == DXGI_ERROR_ACCESS_LOST:
-                    if not self._duplicate():
-                        return None
+                    self._reduplicate(force=True)
             else:
                 self.error = f"AcquireNextFrame: {hr:#x}"
             return None
