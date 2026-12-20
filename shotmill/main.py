@@ -31,6 +31,8 @@ if __package__ in (None, ""):
 from shotmill.core.audio import list_microphones, list_system_outputs
 from shotmill.core.capture import ScreenCapture
 from shotmill.core.drawing_overlay import DrawingSession
+from shotmill.core.foreground import (foreground_window, owns_foreground,
+                                      restore_foreground)
 from shotmill.core.gifexport import GifControl, record_gif
 from shotmill.core.hotkeys import HotkeyRegistry
 from shotmill.core.hotkey_picker import HotkeyPicker
@@ -137,6 +139,7 @@ class ShotmillApp:
         self.hotkeys = None
         self.tray: Optional[Tray] = None
         self._hidden = False
+        self._main_before_record = "hidden"
 
         ui_theme.register_fonts()
 
@@ -1171,6 +1174,7 @@ class ShotmillApp:
         if self._finalizing:
             self.set_status('Wait until the previous recording finishes saving')
             return
+        self._main_before_record = self._main_window_state()
         region = None
         if self.chk_region_var.get():
             try:
@@ -1277,7 +1281,8 @@ class ShotmillApp:
             pass
         self.recorder.start()
 
-        self._hide_main_window()
+        if self._main_before_record != "hidden":
+            self._hide_main_window()
 
     def stop_recording(self) -> None:
         recorder = self.recorder
@@ -1298,6 +1303,10 @@ class ShotmillApp:
             self.indicator.hide()
             self.set_status('Recording canceled')
             return
+        if self._main_before_record == "active":
+            # Show it before the overlay closes, so the overlay hands the
+            # foreground back to it and not to some other app.
+            self._restore_main_window()
         if self.drawing is not None:
             try:
                 self.drawing.close()
@@ -1319,7 +1328,7 @@ class ShotmillApp:
                 self.run_in_ui(lambda: messagebox.showerror(
                     'Error', f"Could not save video: {exc}"))
 
-                self.run_in_ui(self._show_main_window)
+                self.run_in_ui(self._restore_main_window)
                 self.run_in_ui(self._end_finalizing)
                 return
 
@@ -1339,7 +1348,7 @@ class ShotmillApp:
                 finally:
                     self._end_finalizing()
                     if self.recorder is None:
-                        self._show_main_window()
+                        self._restore_main_window()
 
             self.run_in_ui(report)
 
@@ -1458,6 +1467,39 @@ class ShotmillApp:
             self.root.lift()
         except Exception:
             pass
+
+    def _main_window_state(self) -> str:
+        """How the main window looks: "active", "shown" or "hidden".
+
+        Minimized counts as hidden."""
+        try:
+            if (self._hidden or self.root.state() != "normal"
+                    or not self.root.winfo_viewable()):
+                return "hidden"
+            if owns_foreground(int(self.root.wm_frame(), 16)):
+                return "active"
+            return "shown"
+        except Exception:
+            return "hidden"
+
+    def _restore_main_window(self) -> None:
+        """Bring the main window back after a recording, as it was before.
+
+        A recording started from another app (with the hotkey or the tray)
+        must not pull the main window over that app when it is saved."""
+        state, self._main_before_record = self._main_before_record, "hidden"
+        if state == "hidden" or self._hidden:
+            return
+        if state == "active":
+            self._show_main_window()
+            return
+        previous = foreground_window()
+        try:
+            self.root.deiconify()
+            self.root.lower()
+        except Exception:
+            pass
+        restore_foreground(previous)
 
     def _hide_main_window(self) -> None:
         try:

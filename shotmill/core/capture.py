@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import ctypes
 import threading
+import time
 from typing import Optional, Tuple
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 try:
     import mss
@@ -30,6 +31,13 @@ except Exception:
     _MSS_FACTORY = None
 
 Rect = Tuple[int, int, int, int]
+
+# While DXGI reports no change during a recording, the last frame of this
+# recording is reused, and once this many seconds pass it is checked against
+# a GDI capture. A long-running duplication can stop reporting changes.
+STALE_CHECK_SECONDS = 1.0
+# After this many missed changes the recording continues with GDI.
+MISSED_CHANGES_BEFORE_GDI = 2
 
 _DXGI_SHARED = None
 _DXGI_LOCK = threading.Lock()
@@ -54,6 +62,11 @@ class ScreenCapture:
         self._lock = threading.Lock()
         self._dxgi = None
         self._dxgi_failed = False
+        self._dxgi_no_change = False
+        self._last_frame: Optional[Image.Image] = None
+        self._last_region: Optional[Rect] = None
+        self._last_frame_at = 0.0
+        self._missed_changes = 0
         self.mode = "gdi"
         self.dxgi_error: Optional[str] = None
         if use_dxgi:
@@ -83,16 +96,62 @@ class ScreenCapture:
              reuse_last_frame: bool = False) -> Image.Image:
         """Capture the screen.
 
-        A single capture (a screenshot) uses DXGI only when it delivers a new
-        desktop image, and GDI otherwise. Recording passes
-        reuse_last_frame=True: between frames an unchanged screen is normal,
-        and the last DXGI frame is reused."""
+        DXGI is used only when it delivers a new desktop image, and GDI
+        otherwise. Recording passes reuse_last_frame=True: between frames an
+        unchanged screen is normal, so the last frame of this recording is
+        reused. A frame from before this recording is never reused, and a
+        reused frame is checked against GDI every STALE_CHECK_SECONDS."""
         if self._dxgi is not None and not self._dxgi_failed:
-            image = self._grab_dxgi(region, dxgi_timeout_ms, reuse_last_frame)
+            image = self._grab_dxgi(region, dxgi_timeout_ms)
             if image is not None:
                 self.mode = "dxgi"
+                if reuse_last_frame:
+                    self._remember(image, region)
                 return self._with_cursor(image, region, with_cursor)
-        return self._with_cursor(self._grab_gdi(region), region, with_cursor)
+            if reuse_last_frame and self._dxgi_no_change:
+                image = self._unchanged_frame(region)
+                if image is not None:
+                    return self._with_cursor(image, region, with_cursor)
+        image = self._grab_gdi(region)
+        if reuse_last_frame:
+            self._remember(image, region)
+        return self._with_cursor(image, region, with_cursor)
+
+    def _remember(self, image: Image.Image, region: Optional[Rect]) -> None:
+        self._last_frame = image
+        self._last_region = region
+        self._last_frame_at = time.monotonic()
+
+    def _unchanged_frame(self, region: Optional[Rect]) -> Optional[Image.Image]:
+        """The last frame of this recording, while DXGI reports no change.
+
+        None when this recording has no frame of this region yet. Once
+        STALE_CHECK_SECONDS pass, the screen is captured with GDI instead; if
+        it changed, DXGI missed the change and its duplication is restarted."""
+        last = self._last_frame
+        if last is None or self._last_region != region:
+            return None
+        if time.monotonic() - self._last_frame_at < STALE_CHECK_SECONDS:
+            return last
+        fresh = self._grab_gdi(region)
+        if _differs(fresh, last):
+            self._missed_change()
+        self._remember(fresh, region)
+        return fresh
+
+    def _missed_change(self) -> None:
+        self._missed_changes += 1
+        self.dxgi_error = "DXGI missed a desktop change"
+        if self._missed_changes >= MISSED_CHANGES_BEFORE_GDI:
+            self._dxgi_failed = True
+            return
+        restart = getattr(self._dxgi, "restart", None)
+        if restart is None:
+            return
+        try:
+            restart()
+        except Exception:
+            self._dxgi_failed = True
 
     @staticmethod
     def _with_cursor(image: Image.Image, region: Optional[Rect],
@@ -106,8 +165,8 @@ class ScreenCapture:
             return image
 
     def _grab_dxgi(self, region: Optional[Rect],
-                   timeout_ms: int = 250,
-                   reuse_last_frame: bool = False) -> Optional[Image.Image]:
+                   timeout_ms: int = 250) -> Optional[Image.Image]:
+        self._dxgi_no_change = False
         capture = self._dxgi
         if capture is None:
             return None
@@ -115,13 +174,14 @@ class ScreenCapture:
             if region is not None and not capture.contains(region):
                 return None
             image = capture.grab(region, timeout_ms=timeout_ms,
-                                 reuse_last_frame=reuse_last_frame)
+                                 reuse_last_frame=False)
         except Exception as exc:
             self.dxgi_error = str(exc)
             image = None
         if image is None:
             self.dxgi_error = capture.error or 'DXGI did not return the frame'
-
+            no_new = getattr(capture, "NO_NEW_IMAGE_ERROR", None)
+            self._dxgi_no_change = bool(no_new) and capture.error == no_new
             if capture.error and capture.error == getattr(capture, "BLACK_FRAME_ERROR", None):
                 self._dxgi_failed = True
         return image
@@ -167,3 +227,15 @@ def _set_dpi_awareness() -> None:
         pass
 
 _set_dpi_awareness()
+
+
+def _differs(a: Image.Image, b: Image.Image) -> bool:
+    """True when two captures of the same region show different content.
+
+    Small differences (a blinking caret, rounding between DXGI and GDI) are
+    ignored: at least 0.2% of the pixels must differ clearly."""
+    if a.size != b.size:
+        return True
+    diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).convert("L")
+    changed = diff.point(lambda v: 255 if v > 24 else 0).histogram()[255]
+    return changed > a.width * a.height * 0.002
