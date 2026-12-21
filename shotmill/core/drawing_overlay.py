@@ -385,14 +385,34 @@ class DrawingSession:
                                 self.vx + self.vw, self.vy + self.vh))
 
     def _bind_master(self) -> None:
-        try:
-            self.master.bind("<Unmap>", lambda _e: self.hide_tooltip(),
-                             add="+")
+        # close() removes these again; until then they keep this session
+        # and its full-desktop images alive.
+        self._master_bindings: List[Tuple[str, str]] = []
+        for sequence, handler in (("<Unmap>", lambda _e: self.hide_tooltip()),
+                                  ("<Escape>", lambda _e: self.handle_escape())):
+            try:
+                funcid = self.master.bind(sequence, handler, add="+")
+                self._master_bindings.append((sequence, funcid))
+            except Exception:
+                pass
 
-            self.master.bind("<Escape>", lambda _e: self.handle_escape(),
-                             add="+")
-        except Exception:
-            pass
+    def _unbind_master(self) -> None:
+        # Misc.unbind(sequence, funcid) before Python 3.13 removes every
+        # binding of the sequence, including the app's own, so only this
+        # session's line is taken out of the script.
+        for sequence, funcid in getattr(self, "_master_bindings", []):
+            try:
+                script = self.master.bind(sequence) or ""
+                kept = [line for line in script.split("\n")
+                        if line.strip() and funcid not in line]
+                self.master.bind(sequence, "\n".join(kept))
+            except Exception:
+                pass
+            try:
+                self.master.deletecommand(funcid)
+            except Exception:
+                pass
+        self._master_bindings = []
 
     def _build_dim(self) -> None:
         """Live mode: a dim layer with a hole over the region, and a frame
@@ -974,6 +994,11 @@ class DrawingSession:
 
     def set_armed(self, armed: bool) -> None:
         self.armed = armed
+        if self.mode == "live" and not armed:
+            # Recording has started and the user works in other apps:
+            # Esc and Ctrl+C belong to them again. Stop is on the indicator
+            # and the record shortcut.
+            self._release_keys()
         try:
             self._apply_region()
         except Exception:
@@ -2499,8 +2524,11 @@ class DrawingSession:
                 pass
         return ok
 
+    def _recording(self) -> bool:
+        return self.mode == "live" and not self.armed
+
     def handle_ctrl_c(self) -> None:
-        if self._closed or self._ctrl_c_done:
+        if self._closed or self._ctrl_c_done or self._recording():
             return
         self._ctrl_c_done = True
         try:
@@ -2546,7 +2574,7 @@ class DrawingSession:
                 pass
 
     def handle_escape(self, _event=None) -> None:
-        if self._closed:
+        if self._closed or self._recording():
             return
 
         if time.monotonic() < self._esc_guard_until:
@@ -2570,6 +2598,18 @@ class DrawingSession:
             return
         self.close()
 
+    def _release_keys(self) -> None:
+        """Stop the system-wide Ctrl+C and Esc listeners."""
+        for name in ("_cancel_hotkey", "_key_listener", "_key_watcher"):
+            listener = getattr(self, name, None)
+            if listener is None:
+                continue
+            setattr(self, name, None)
+            try:
+                listener.stop()
+            except Exception:
+                pass
+
     def _deselect_text(self) -> bool:
         if getattr(self, "_text_edit", None) is None:
             return False
@@ -2590,27 +2630,7 @@ class DrawingSession:
             except Exception:
                 pass
             self._hint_job = None
-        hotkey = getattr(self, "_cancel_hotkey", None)
-        if hotkey is not None:
-            try:
-                hotkey.stop()
-            except Exception:
-                pass
-            self._cancel_hotkey = None
-        listener = getattr(self, "_key_listener", None)
-        if listener is not None:
-            try:
-                listener.stop()
-            except Exception:
-                pass
-            self._key_listener = None
-        watcher = getattr(self, "_key_watcher", None)
-        if watcher is not None:
-            try:
-                watcher.stop()
-            except Exception:
-                pass
-            self._key_watcher = None
+        self._release_keys()
         restore_foreground(self._previous_foreground)
         for widget in (self.surface, self.panel, getattr(self, "style_pop", None),
                        getattr(self, "dim", None),
@@ -2623,3 +2643,11 @@ class DrawingSession:
                 widget.destroy()
             except Exception:
                 pass
+        self._unbind_master()
+        # Drop the desktop images now; the app may keep a reference to the
+        # session for a while.
+        self.background = None
+        self._photo = None
+        self._dim_photo = None
+        self._sel_photo = None
+        self._blur_photos = []

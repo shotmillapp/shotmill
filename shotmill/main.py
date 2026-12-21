@@ -65,6 +65,8 @@ GIF_DURATIONS = {
     '2 minutes': 120,
 }
 GIF_DURATION_LABELS = {seconds: label for label, seconds in GIF_DURATIONS.items()}
+HOTKEY_ACTIONS = (("region_shot", 'Region screenshot'),
+                  ("toggle_record", 'Video recording'))
 
 AUDIO_LABELS = {
     "none": 'No audio',
@@ -172,6 +174,9 @@ class ShotmillApp:
         self._gif_on_progress = None
         self._gif_on_limit = None
         self.gif_drawing = None
+        # The screenshot editor. Kept apart from self.drawing, which is the
+        # video recording overlay, so a screenshot never replaces it.
+        self.shot_drawing: Optional[DrawingSession] = None
 
         self._gif_thread = None
 
@@ -213,7 +218,7 @@ class ShotmillApp:
         return photos
 
     def _on_root_unmap(self, _event=None) -> None:
-        for name in ("drawing", "gif_drawing"):
+        for name in ("drawing", "gif_drawing", "shot_drawing"):
             session = getattr(self, name, None)
             if session is not None:
                 try:
@@ -384,7 +389,7 @@ class ShotmillApp:
         self.gif_duration_display = tk.StringVar(
             value=GIF_DURATION_LABELS.get(self.gif_seconds.get(), 'Until stopped'))
         combo = ui.combobox(row, textvariable=self.gif_duration_display,
-                            values=list(GIF_DURATIONS.values()))
+                            values=list(GIF_DURATIONS.keys()))
         combo.pack(side=tk.LEFT)
         combo.bind("<<ComboboxSelected>>", self._on_gif_duration_picked)
         self.tooltip.attach(combo, 'Record until you press Stop or reach the frame limit')
@@ -428,8 +433,7 @@ class ShotmillApp:
 
         card = self._section(inner, 'Keyboard shortcuts')
         self.hotkey_rows = {}
-        for key, label in (("region_shot", 'Region screenshot'),
-                           ("toggle_record", 'Video recording')):
+        for key, label in HOTKEY_ACTIONS:
             row = ttk.Frame(card, style="Card.TFrame")
             row.pack(fill=tk.X, pady=(0, 6))
             ttk.Label(row, text=label, style="CardBody.TLabel", width=18,
@@ -757,7 +761,11 @@ class ShotmillApp:
 
     def _capture_hotkey(self, key: str) -> None:
         self.hotkeys.stop()
-        picker = HotkeyPicker(self.root, 'Set keyboard shortcut')
+        names = dict(HOTKEY_ACTIONS)
+        taken = {value: names.get(other, other)
+                 for other, value in self.settings.hotkeys.items()
+                 if other != key and value}
+        picker = HotkeyPicker(self.root, 'Set keyboard shortcut', taken=taken)
         description = picker.pick()
         if description:
             self.settings.set_hotkey(key, description)
@@ -771,7 +779,7 @@ class ShotmillApp:
         self.run_in_ui(lambda: fn(*args))
 
     def _on_ctrl_c(self, _event=None) -> None:
-        drawing = self.drawing
+        drawing = self.shot_drawing or self.drawing
         if drawing is not None:
             try:
                 drawing.handle_ctrl_c()
@@ -805,7 +813,15 @@ class ShotmillApp:
             return None
         return max(files, key=lambda p: p.stat().st_mtime)
 
+    def _screenshot_open(self) -> bool:
+        if self.shot_drawing is None:
+            return False
+        self.set_status('Finish the current screenshot first')
+        return True
+
     def take_screenshot(self) -> None:
+        if self._screenshot_open():
+            return
         try:
             virtual = self.capture.virtual_geometry()
             background = self.capture.grab(virtual)
@@ -827,15 +843,19 @@ class ShotmillApp:
                 on_copy=lambda: self.set_status('Screenshot copied to clipboard'),
                 save_mode=SAVE_MODE,
             )
-            self.drawing = overlay
-            self.root.wait_window(overlay.surface)
-            self.drawing = None
+            self.shot_drawing = overlay
+            try:
+                self.root.wait_window(overlay.surface)
+            finally:
+                self.shot_drawing = None
             if not state["path"]:
                 self.set_status('Screenshot canceled')
         except Exception as exc:
             messagebox.showerror('Error', f"Could not capture screenshot: {exc}")
 
     def make_gif(self) -> None:
+        if self._screenshot_open():
+            return
         if self._gif_control is not None:
             self.set_status('Stop the current GIF recording first')
             return
@@ -1168,6 +1188,8 @@ class ShotmillApp:
             self.start_recording()
 
     def start_recording(self) -> None:
+        if self._screenshot_open():
+            return
         if self._gif_control is not None:
             self.set_status('Stop the GIF recording first')
             return
@@ -1280,6 +1302,10 @@ class ShotmillApp:
         except Exception:
             pass
         self.recorder.start()
+
+        stop_key = self.settings.hotkeys.get("toggle_record") or ""
+        self.indicator.stop_hint = ('Stop recording · ' + pretty_hotkey(stop_key)
+                                    if stop_key else 'Stop recording')
 
         if self._main_before_record != "hidden":
             self._hide_main_window()
@@ -1582,12 +1608,13 @@ class ShotmillApp:
             self.toast.close()
         except Exception:
             pass
-        drawing = getattr(self, "gif_drawing", None)
-        if drawing is not None:
-            try:
-                drawing.close()
-            except Exception:
-                pass
+        for name in ("gif_drawing", "shot_drawing"):
+            drawing = getattr(self, name, None)
+            if drawing is not None:
+                try:
+                    drawing.close()
+                except Exception:
+                    pass
         self.root.destroy()
 
     def run(self) -> None:

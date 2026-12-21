@@ -54,16 +54,43 @@ def describe_event(event) -> Optional[str]:
         parts.append("<ctrl>")
     if state & 0x0001:
         parts.append("<shift>")
-    if state & 0x20000 or state & 0x0008:
+    # On Windows Tk, Alt is 0x20000; 0x0008 (Mod1) means NumLock is on.
+    if state & 0x20000:
         parts.append("<alt>")
     parts.append(key)
     return "+".join(parts)
 
 
+# Without Ctrl, Shift or Alt these keys still type or edit text, and a
+# system-wide shortcut would take them from every app.
+_NEEDS_MODIFIER = {
+    "<space>", "<enter>", "<tab>", "<backspace>", "<delete>", "<esc>",
+    "<home>", "<end>", "<page_up>", "<page_down>",
+    "<up>", "<down>", "<left>", "<right>",
+}
+_MODIFIERS = ("<ctrl>", "<shift>", "<alt>")
+
+
+def hotkey_problem(description: str) -> Optional[str]:
+    """Why a shortcut can't be used, or None when it is fine."""
+    parts = description.split("+")
+    key = parts[-1]
+    modifiers = [p for p in parts[:-1] if p in _MODIFIERS]
+    if not modifiers or modifiers == ["<shift>"]:
+        if len(key) == 1 or key in _NEEDS_MODIFIER:
+            return 'This key types text. Add Ctrl or Alt.'
+    if description == "<ctrl>+c":
+        return 'Ctrl+C is used to copy. Choose another shortcut.'
+    return None
+
+
 class HotkeyPicker:
     def __init__(self, master, title: str = 'Set keyboard shortcut',
-                 hint: str = 'Press the keys for the shortcut. Press Esc to cancel.') -> None:
+                 hint: str = 'Press the keys for the shortcut. Press Esc to cancel.',
+                 taken: Optional[dict] = None) -> None:
         self.master = master
+        # Shortcuts already used by other actions: {description: action name}.
+        self.taken = dict(taken or {})
         self.result: Optional[str] = None
         self.win = tk.Toplevel(master)
         self.win.title(title)
@@ -78,7 +105,10 @@ class HotkeyPicker:
         frame.pack(fill=tk.BOTH, expand=True)
         ttk.Label(frame, text=title, style="Title.TLabel").pack(anchor=tk.W)
         ttk.Label(frame, text=hint, style="Meta.TLabel",
-                  wraplength=320, justify=tk.LEFT).pack(anchor=tk.W, pady=(8, 14))
+                  wraplength=320, justify=tk.LEFT).pack(anchor=tk.W, pady=(8, 0))
+        self.problem = tk.StringVar(value="")
+        ttk.Label(frame, textvariable=self.problem, style="Meta.TLabel",
+                  wraplength=320, justify=tk.LEFT).pack(anchor=tk.W, pady=(4, 10))
         ttk.Button(frame, text='Cancel', command=lambda: self._close(None),
                    style="TButton").pack(anchor=tk.E)
 
@@ -93,15 +123,22 @@ class HotkeyPicker:
             width = self.master.winfo_width(), self.master.winfo_height()
             w, h = self.win.winfo_width(), self.win.winfo_height()
             x = parent[0] + max(0, (width[0] - w) // 2)
-            y = parent[1] + max(0, (height[1] - h) // 3)
+            y = parent[1] + max(0, (width[1] - h) // 3)
             self.win.geometry(f"+{x}+{y}")
         except Exception:
             pass
 
     def _on_key(self, event) -> None:
         description = describe_event(event)
-        if description:
-            self._close(description)
+        if not description:
+            return
+        problem = hotkey_problem(description)
+        if problem is None and description in self.taken:
+            problem = f"Already used for {self.taken[description]}."
+        if problem:
+            self.problem.set(problem)
+            return
+        self._close(description)
 
     def _close(self, result: Optional[str]) -> None:
         self.result = result

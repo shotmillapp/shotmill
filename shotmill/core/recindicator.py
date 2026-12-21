@@ -21,7 +21,8 @@ from typing import Callable, Optional, Tuple
 
 from PIL import ImageTk
 
-from .drawing_overlay import exclude_from_capture, no_activate
+from .drawing_overlay import (covered_or_misordered, exclude_from_capture,
+                              no_activate)
 from .icons import icon_image
 from .theme import px, theme_colors, tk_font
 from .window_geometry import place_window, primary_work_area, work_area
@@ -32,7 +33,7 @@ C = theme_colors("overlay")
 class RecordIndicator:
     def __init__(self, master: tk.Misc, on_stop: Callable[[], None],
                  on_pause: Optional[Callable[[], None]] = None,
-                 stop_hint: str = 'Stop recording · Ctrl+C',
+                 stop_hint: str = 'Stop recording',
                  pause_hint: str = 'Pause recording',
                  limit: int = 0,
                  state_label: str = 'Recording',
@@ -54,6 +55,7 @@ class RecordIndicator:
         self._armed = False
 
         self._frozen_elapsed: Optional[int] = None
+        self._top_job = None
 
         self.win = tk.Toplevel(master)
         self.win.overrideredirect(True)
@@ -119,6 +121,8 @@ class RecordIndicator:
                                      activebg=C["danger.hover"],
                                      fg=C["danger.fg"])
         self.btn_stop.pack(side=tk.LEFT)
+        # stop_hint may change while the indicator exists.
+        self.btn_stop.bind("<Enter>", lambda _e: self._hint(self.stop_hint))
 
         self.tooltip = tk.Toplevel(master)
         self.tooltip.overrideredirect(True)
@@ -302,6 +306,7 @@ class RecordIndicator:
             self.raise_top()
         except Exception:
             pass
+        self._keep_on_top()
 
     def _position(self, width: int, height: int, vx: int, vy: int, vw: int,
                   vh: int, region: Optional[Tuple[int, int, int, int]]):
@@ -327,6 +332,41 @@ class RecordIndicator:
         left = max(wa_left + gap, min(left, wa_right - width - gap))
         top = max(wa_top + gap, min(top, wa_bottom - height - gap))
         return int(left), int(top)
+
+    def _keep_on_top(self) -> None:
+        """While shown, put the indicator back over windows that cover it.
+
+        A full-screen app opened during a recording is often topmost too and
+        would hide Stop until the recording ends."""
+        if self._top_job is not None:
+            return
+
+        def tick() -> None:
+            self._top_job = None
+            try:
+                if not self.win.winfo_ismapped():
+                    return
+                frame = int(self.win.wm_frame(), 16)
+                own = {frame, int(self.tooltip.wm_frame(), 16)}
+                if covered_or_misordered(frame, set(), own):
+                    import ctypes
+
+                    HWND_TOPMOST = -1
+                    SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
+                    ctypes.windll.user32.SetWindowPos(
+                        ctypes.c_void_p(frame), ctypes.c_void_p(HWND_TOPMOST),
+                        0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+            except Exception:
+                pass
+            try:
+                self._top_job = self.master.after(500, tick)
+            except Exception:
+                self._top_job = None
+
+        try:
+            self._top_job = self.master.after(500, tick)
+        except Exception:
+            self._top_job = None
 
     def raise_top(self) -> None:
         try:
@@ -385,6 +425,12 @@ class RecordIndicator:
         self._frozen_elapsed = None
 
     def close(self) -> None:
+        if self._top_job is not None:
+            try:
+                self.master.after_cancel(self._top_job)
+            except Exception:
+                pass
+            self._top_job = None
         self.hide()
         for widget in (self.tooltip, self.win):
             try:
