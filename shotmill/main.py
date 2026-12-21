@@ -704,8 +704,9 @@ class ShotmillApp:
         self.tray = Tray(
             APP_NAME,
             self._tray_items(),
-            self.show_window,
-            self.on_exit,
+            # pystray calls these on its own thread; Tk must run them.
+            lambda: self._safe(self.show_window),
+            lambda: self._safe(self.on_exit),
 
             default_label='Open Shotmill',
         )
@@ -778,7 +779,11 @@ class ShotmillApp:
     def _safe(self, fn, *args) -> None:
         self.run_in_ui(lambda: fn(*args))
 
-    def _on_ctrl_c(self, _event=None) -> None:
+    def _on_ctrl_c(self, event=None) -> None:
+        # In a text field Ctrl+C copies the selected text, nothing else.
+        if isinstance(getattr(event, "widget", None),
+                      (tk.Entry, ttk.Entry, tk.Spinbox, tk.Text)):
+            return
         drawing = self.shot_drawing or self.drawing
         if drawing is not None:
             try:

@@ -46,6 +46,25 @@ DEFAULTS: Dict[str, Any] = {
 }
 
 
+def _checked(value: Any, default: Any) -> Any:
+    """value with the type of default, or None when it can't be used.
+
+    A hand-edited or damaged settings.json must not stop the app from
+    starting; a bad value falls back to the default."""
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else None
+    if isinstance(default, int):
+        if isinstance(value, bool):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+    if isinstance(default, str):
+        return value if isinstance(value, str) else None
+    return value
+
+
 def config_dir() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home())
     d = Path(base) / APP_DIR_NAME
@@ -99,10 +118,17 @@ class Settings:
         if legacy and not raw.get("files_dir"):
             raw["files_dir"] = legacy
         for key, value in raw.items():
-            if key == "hotkeys" and isinstance(value, dict):
+            if key == "hotkeys":
+                if not isinstance(value, dict):
+                    continue
+                value = {k: v for k, v in value.items() if isinstance(v, str)}
                 if value.get("region_shot") == "<ctrl>+<print_screen>":
                     value["region_shot"] = "<print_screen>"
                 self.data["hotkeys"].update(value)
+            elif key in DEFAULTS:
+                value = _checked(value, DEFAULTS[key])
+                if value is not None:
+                    self.data[key] = value
             else:
                 self.data[key] = value
 

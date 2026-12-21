@@ -89,6 +89,17 @@ WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TRANSPARENT = 0x00000020
 
 
+def free_path(folder: Path, prefix: str) -> Path:
+    """A screenshot file name in folder that is not taken yet."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = folder / f"{prefix}_{stamp}.png"
+    number = 2
+    while path.exists():
+        path = folder / f"{prefix}_{stamp}-{number}.png"
+        number += 1
+    return path
+
+
 def no_activate(win) -> None:
     try:
         import ctypes
@@ -199,6 +210,9 @@ PALETTE = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759",
 
 HOTKEY_CTRL_C = 1
 HOTKEY_ESC = 2
+# The global listener is polled every 120 ms, so its copy of an Esc press
+# can arrive that much after the Tk one.
+ESC_REPEAT_SECONDS = 0.35
 
 HANDLE_SIZE = 9
 HANDLE_INSET = 6
@@ -330,6 +344,7 @@ class DrawingSession:
         self._last_click: Optional[Tuple[float, int, int]] = None
 
         self._esc_guard_until = 0.0
+        self._last_esc = 0.0
         self._move_from: Optional[Tuple[int, int]] = None
         self._move_origin: Optional[Tuple[int, int, int, int]] = None
         self._blur_rect: Optional[Tuple[int, int, int, int]] = None
@@ -2464,21 +2479,23 @@ class DrawingSession:
         image = self.build_result()
         if image is None:
             return
-        if self.save_dir:
-            folder = Path(self.save_dir)
-            folder.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            path = str(folder / f"{self.filename_prefix}_{stamp}.png")
-        else:
-            path = filedialog.asksaveasfilename(
-                parent=self.panel, title='Save', defaultextension=".png",
-                filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ('All files', "*.*")],
-            )
-        if not path:
-            return
         try:
+            if self.save_dir:
+                folder = Path(self.save_dir)
+                folder.mkdir(parents=True, exist_ok=True)
+                path = str(free_path(folder, self.filename_prefix))
+            else:
+                path = filedialog.asksaveasfilename(
+                    parent=self.panel, title='Save', defaultextension=".png",
+                    filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ('All files', "*.*")],
+                )
+            if not path:
+                self._ctrl_c_done = False
+                return
             image.save(path)
         except Exception as exc:
+            # Keep the editor open so the user can try again.
+            self._ctrl_c_done = False
             messagebox.showerror('Error', f"Could not save: {exc}", parent=self.panel)
             return
         if self.on_save:
@@ -2577,8 +2594,15 @@ class DrawingSession:
         if self._closed or self._recording():
             return
 
-        if time.monotonic() < self._esc_guard_until:
+        now = time.monotonic()
+        if now < self._esc_guard_until:
             return
+        # One key press can arrive here twice: through a Tk binding and
+        # through the global Esc listener. Handle it once, or closing the
+        # colour popover would also cancel the screenshot.
+        if now - self._last_esc < ESC_REPEAT_SECONDS:
+            return
+        self._last_esc = now
         if self.style_popover_open():
             self.hide_style_popover()
             return
