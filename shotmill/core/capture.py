@@ -100,7 +100,9 @@ class ScreenCapture:
         otherwise. Recording passes reuse_last_frame=True: between frames an
         unchanged screen is normal, so the last frame of this recording is
         reused. A frame from before this recording is never reused, and a
-        reused frame is checked against GDI every STALE_CHECK_SECONDS."""
+        reused frame is checked against GDI every STALE_CHECK_SECONDS.
+
+        Without a region the image covers all monitors."""
         if self._dxgi is not None and not self._dxgi_failed:
             image = self._grab_dxgi(region, dxgi_timeout_ms)
             if image is not None:
@@ -153,13 +155,15 @@ class ScreenCapture:
         except Exception:
             self._dxgi_failed = True
 
-    @staticmethod
-    def _with_cursor(image: Image.Image, region: Optional[Rect],
+    def _with_cursor(self, image: Image.Image, region: Optional[Rect],
                      with_cursor: bool) -> Image.Image:
         if not with_cursor:
             return image
         try:
             from .cursor import draw_cursor
+            if region is None:
+                # Starts left of or above 0 when a monitor is placed there.
+                region = self.virtual_geometry()
             return draw_cursor(image, region)
         except Exception:
             return image
@@ -171,7 +175,9 @@ class ScreenCapture:
         if capture is None:
             return None
         try:
-            if region is not None and not capture.contains(region):
+            # DXGI captures one monitor. The whole desktop of several
+            # monitors, or a region across two of them, comes from GDI.
+            if not capture.contains(region or self.virtual_geometry()):
                 return None
             image = capture.grab(region, timeout_ms=timeout_ms,
                                  reuse_last_frame=False)

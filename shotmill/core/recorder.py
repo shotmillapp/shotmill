@@ -31,13 +31,23 @@ from .process import hidden_popen, hidden_run
 __all__ = ["Recorder", "hidden_popen", "FFMPEG", "audio_filter"]
 
 
-def audio_filter(count: int) -> str:
+# A longer gap between two frames means the computer was asleep, not slow.
+MAX_FRAME_GAP = 10.0
+
+
+def audio_filter(count: int, seconds: float) -> str:
+    """Mix the sources and make the sound exactly as long as the video.
+
+    A source that stopped early, such as an unplugged microphone, is followed
+    by silence; it must not cut the video short."""
+    fit = f"apad,atrim=end={seconds:.6f}[a]"
     if count <= 1:
-        return "[1:a]aformat=channel_layouts=stereo[a]"
+        return f"[1:a]aformat=channel_layouts=stereo,{fit}"
     refs = "".join(f"[{i}:a]" for i in range(1, 1 + count))
 
     return (f"{refs}amix=inputs={count}:duration=longest:"
-            "dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0[a]")
+            "dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0,"
+            + fit)
 
 
 class Recorder:
@@ -115,13 +125,14 @@ class Recorder:
         self._proc = hidden_popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
         )
-        self.started_at = time.time()
         self._stop.clear()
 
         if self.audio_mode != "none":
             self._audio = AudioRecorder(self.audio_mode, self.mic_device, self.temp_dir)
             self._audio.start()
 
+        # After the audio devices are found, which can take a while.
+        self.started_at = time.time()
         self._thread = threading.Thread(target=self._loop, name="recorder", daemon=True)
         self._thread.start()
 
@@ -136,6 +147,7 @@ class Recorder:
     def _loop(self) -> None:
         target_w, target_h = self._target_size()
         frame_index = 0
+        previous: Optional[bytes] = None
         try:
             while not self._stop.is_set():
                 if self._paused.is_set():
@@ -147,8 +159,22 @@ class Recorder:
                                          reuse_last_frame=True)
                 if img.width != target_w or img.height != target_h:
                     img = img.resize((target_w, target_h), Image.BILINEAR)
-                self._write(img.tobytes())
-                frame_index += 1
+                payload = img.tobytes()
+                # The file plays at a constant fps. When a capture took longer
+                # than one frame, repeat the previous frame for the time that
+                # passed; otherwise the video would play too fast.
+                missed = self._frames_due() - frame_index - 1
+                if missed > MAX_FRAME_GAP * self.fps:
+                    with self._pause_lock:
+                        self._paused_total += missed / float(self.fps)
+                    missed = 0
+                for _ in range(missed):
+                    if not self._write(previous or payload):
+                        break
+                    frame_index += 1
+                if self._write(payload):
+                    frame_index += 1
+                previous = payload
                 self.frames = frame_index
 
                 deadline = (self.started_at + self.paused_seconds
@@ -165,15 +191,19 @@ class Recorder:
             except Exception:
                 pass
 
-    def _write(self, payload: bytes) -> None:
+    def _frames_due(self) -> int:
+        """How many frames the video should have by now."""
+        return int(self.active_elapsed * self.fps) + 1
+
+    def _write(self, payload: bytes) -> bool:
         with self._lock:
             if self._proc and self._proc.stdin:
                 try:
                     self._proc.stdin.write(payload)
-                except (BrokenPipeError, OSError):
+                    return True
+                except (OSError, ValueError):
                     self._stop.set()
-                except ValueError:
-                    self._stop.set()
+        return False
 
     def pause(self) -> None:
         with self._pause_lock:
@@ -334,7 +364,8 @@ class Recorder:
         else:
             video_map = "0:v"
         if audio_inputs:
-            chains.append(audio_filter(len(audio_inputs)))
+            chains.append(audio_filter(len(audio_inputs),
+                                       self.frames / float(self.fps)))
             audio_map = "[a]"
         else:
             audio_map = ""
@@ -350,7 +381,7 @@ class Recorder:
         else:
             cmd += ["-c:v", "copy"]
         if audio_map:
-            cmd += ["-c:a", "aac", "-b:a", "160k", "-shortest"]
+            cmd += ["-c:a", "aac", "-b:a", "160k"]
         cmd.append(str(out))
 
         error = ""
