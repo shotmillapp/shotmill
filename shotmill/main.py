@@ -141,6 +141,8 @@ class ShotmillApp:
         self.hotkeys = None
         self.tray: Optional[Tray] = None
         self._hidden = False
+        self._exiting = False
+        self._selecting = False
         self._main_before_record = "hidden"
 
         ui_theme.register_fonts()
@@ -177,6 +179,10 @@ class ShotmillApp:
         # The screenshot editor. Kept apart from self.drawing, which is the
         # video recording overlay, so a screenshot never replaces it.
         self.shot_drawing: Optional[DrawingSession] = None
+        # The editor keeps itself on top too; without this both would raise
+        # themselves in turn and flicker.
+        for indicator in (self.indicator, self.gif_indicator):
+            indicator.stay_below = lambda: self.shot_drawing is not None
 
         self._gif_thread = None
 
@@ -768,6 +774,8 @@ class ShotmillApp:
                  if other != key and value}
         picker = HotkeyPicker(self.root, 'Set keyboard shortcut', taken=taken)
         description = picker.pick()
+        if self._exiting:
+            return
         if description:
             self.settings.set_hotkey(key, description)
             self._apply_hotkeys()
@@ -818,14 +826,25 @@ class ShotmillApp:
             return None
         return max(files, key=lambda p: p.stat().st_mtime)
 
-    def _screenshot_open(self) -> bool:
-        if self.shot_drawing is None:
-            return False
-        self.set_status('Finish the current screenshot first')
-        return True
+    def _selection_open(self) -> bool:
+        """True while the screenshot editor or a region selection is open."""
+        if self.shot_drawing is not None:
+            self.set_status('Finish the current screenshot first')
+            return True
+        if self._selecting:
+            self.set_status('Finish selecting the region first')
+            return True
+        return False
+
+    def _select_region(self, *args, **kwargs):
+        self._selecting = True
+        try:
+            return select_region(self.root, *args, **kwargs)
+        finally:
+            self._selecting = False
 
     def take_screenshot(self) -> None:
-        if self._screenshot_open():
+        if self._selection_open():
             return
         try:
             virtual = self.capture.virtual_geometry()
@@ -856,10 +875,12 @@ class ShotmillApp:
             if not state["path"]:
                 self.set_status('Screenshot canceled')
         except Exception as exc:
+            if self._exiting:
+                return
             messagebox.showerror('Error', f"Could not capture screenshot: {exc}")
 
     def make_gif(self) -> None:
-        if self._screenshot_open():
+        if self._selection_open():
             return
         if self._gif_control is not None:
             self.set_status('Stop the current GIF recording first')
@@ -874,10 +895,11 @@ class ShotmillApp:
             image = self.capture.grab(virtual)
             when = (f"Recording {seconds} seconds" if seconds
                     else 'Record until stopped')
-            region = select_region(self.root, image, virtual,
-                                   hint=f"Select the GIF recording region. "
-                                        f"Release to confirm. "
-                                        f"{when}. Esc to cancel")
+            region = self._select_region(
+                image, virtual,
+                hint=f"Select the GIF recording region. "
+                     f"Release to confirm. "
+                     f"{when}. Esc to cancel")
             if region is None:
                 self.set_status('GIF canceled')
                 return
@@ -937,6 +959,8 @@ class ShotmillApp:
             self.gif_indicator.raise_top()
             self.btn_gif.configure(state="disabled")
         except Exception as exc:
+            if self._exiting:
+                return
             self._gif_control = None
             self._gif_queue = None
             self._gif_started = 0.0
@@ -1178,7 +1202,7 @@ class ShotmillApp:
     def pick_region(self):
         virtual = self.capture.virtual_geometry()
         image = self.capture.grab(virtual)
-        return select_region(self.root, image, virtual)
+        return self._select_region(image, virtual)
 
     def choose_record_region(self) -> None:
         if self.chk_region_var.get():
@@ -1193,7 +1217,7 @@ class ShotmillApp:
             self.start_recording()
 
     def start_recording(self) -> None:
-        if self._screenshot_open():
+        if self._selection_open():
             return
         if self._gif_control is not None:
             self.set_status('Stop the GIF recording first')
@@ -1444,17 +1468,19 @@ class ShotmillApp:
                 pass
 
     def _poll_ui_queue_fast(self) -> None:
-        try:
-            self._poll_ui_queue()
-        except Exception:
-            pass
+        # Schedule the next poll first: a queued action may open a window and
+        # wait for it, and Quit must still work meanwhile.
         try:
             self.root.after(60, self._poll_ui_queue_fast)
         except Exception:
             pass
+        try:
+            self._poll_ui_queue()
+        except Exception:
+            pass
 
     def _tick(self) -> None:
-        self._poll_ui_queue()
+        self.root.after(500, self._tick)
         self._poll_toast_queue()
         self._poll_gif_queue()
         control = self._gif_control
@@ -1471,9 +1497,9 @@ class ShotmillApp:
             self.set_status(f"{state} · {elapsed // 60:02d}:{elapsed % 60:02d}")
             self.indicator.update_state(elapsed, self.recorder.paused)
 
-        self.root.after(500, self._tick)
-
     def set_status(self, text: str) -> None:
+        if self._exiting:
+            return
         self.lbl_status.configure(text=text)
 
     def _pick_files(self) -> None:
@@ -1559,6 +1585,7 @@ class ShotmillApp:
         self.on_exit()
 
     def on_exit(self) -> None:
+        self._exiting = True
         try:
             self._save_now()
         except Exception:

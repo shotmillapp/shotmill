@@ -38,10 +38,15 @@ SPECIAL_NAMES = {
 def describe_event(event) -> Optional[str]:
     keysym = str(getattr(event, "keysym", "") or "").lower()
     state = int(getattr(event, "state", 0) or 0)
+    code = int(getattr(event, "keycode", 0) or 0)
     if not keysym:
         return None
     if keysym in SPECIAL_NAMES:
         key = SPECIAL_NAMES[keysym]
+    elif 0x30 <= code <= 0x39 or 0x41 <= code <= 0x5A:
+        # The virtual key code: the same in every layout, while keysym is
+        # Cyrillic_ka, exclam and so on.
+        key = chr(code).lower()
     elif len(keysym) == 1 and keysym.isprintable():
         key = keysym
     elif (keysym.startswith("f") and keysym[1:].isdigit()

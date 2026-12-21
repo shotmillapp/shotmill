@@ -58,7 +58,7 @@ def _checked(value: Any, default: Any) -> Any:
             return None
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
     if isinstance(default, str):
         return value if isinstance(value, str) else None

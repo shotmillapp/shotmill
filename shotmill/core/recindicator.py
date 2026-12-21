@@ -56,6 +56,8 @@ class RecordIndicator:
 
         self._frozen_elapsed: Optional[int] = None
         self._top_job = None
+        # Returns True while another window should stay above the indicator.
+        self.stay_below: Optional[Callable[[], bool]] = None
 
         self.win = tk.Toplevel(master)
         self.win.overrideredirect(True)
@@ -348,7 +350,8 @@ class RecordIndicator:
                     return
                 frame = int(self.win.wm_frame(), 16)
                 own = {frame, int(self.tooltip.wm_frame(), 16)}
-                if covered_or_misordered(frame, set(), own):
+                below = self.stay_below is not None and self.stay_below()
+                if not below and covered_or_misordered(frame, set(), own):
                     import ctypes
 
                     HWND_TOPMOST = -1
