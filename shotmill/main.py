@@ -37,13 +37,14 @@ from shotmill.core.gifexport import GifControl, record_gif
 from shotmill.core.hotkeys import HotkeyRegistry
 from shotmill.core.hotkey_picker import HotkeyPicker
 from shotmill.core.install import (autostart_command, autostart_enabled,
-                                   autostart_value, current_exe, hold_app_mutex,
+                                   autostart_value, current_exe,
                                    installed_exe, is_frozen, is_installed,
                                    pip_cleanup, pip_integrate, set_autostart)
 from shotmill.core.recorder import Recorder
 from shotmill.core.recindicator import RecordIndicator
 from shotmill.core.region import select_region
 from shotmill.core.settings import Settings
+from shotmill.core.single_instance import SingleInstance
 from shotmill.core.strokes import StrokeStore
 from shotmill.core.toast import Toast
 from shotmill.core.tray import Tray
@@ -142,6 +143,8 @@ class ShotmillApp:
         self.tray: Optional[Tray] = None
         self._hidden = False
         self._exiting = False
+        # Quit was chosen, but a recording is still being saved.
+        self._quitting = False
         self._selecting = False
         self._main_before_record = "hidden"
 
@@ -827,7 +830,10 @@ class ShotmillApp:
         return max(files, key=lambda p: p.stat().st_mtime)
 
     def _selection_open(self) -> bool:
-        """True while the screenshot editor or a region selection is open."""
+        """True while the screenshot editor or a region selection is open,
+        or Shotmill is about to quit."""
+        if self._quitting:
+            return True
         if self.shot_drawing is not None:
             self.set_status('Finish the current screenshot first')
             return True
@@ -1412,6 +1418,8 @@ class ShotmillApp:
 
     def _end_finalizing(self) -> None:
         self._finalizing = False
+        if self._quitting:
+            self.on_exit()
 
     def toggle_pause(self) -> None:
         if self.recorder is None or not self._record_started:
@@ -1508,6 +1516,10 @@ class ShotmillApp:
             self.files_dir.set(path)
 
     def show_window(self) -> None:
+        if self._quitting:
+            # Opened again while the recording was being saved: stay.
+            self._quitting = False
+            self._apply_hotkeys()
         try:
             self._hidden = False
             self.root.deiconify()
@@ -1584,7 +1596,28 @@ class ShotmillApp:
             return
         self.on_exit()
 
+    def _save_before_quit(self) -> bool:
+        """Finish a running recording, with its sound, before Shotmill quits.
+
+        Returns False when there is nothing to wait for. Otherwise
+        _end_finalizing() calls on_exit() again once the file is saved."""
+        if self.recorder is not None and self._record_started:
+            self._main_before_record = "hidden"
+            self.stop_recording()
+        if not self._finalizing:
+            return False
+        self._quitting = True
+        self._hidden = True
+        self.root.withdraw()
+        if self.hotkeys:
+            self.hotkeys.stop()
+        if self.shot_drawing is not None:
+            self.shot_drawing.close()
+        return True
+
     def on_exit(self) -> None:
+        if self._save_before_quit():
+            return
         self._exiting = True
         try:
             self._save_now()
@@ -1617,13 +1650,6 @@ class ShotmillApp:
             except Exception:
                 pass
             self.recorder = None
-        elif self._finalizing:
-            thread = getattr(self, "_finalize_thread", None)
-            if thread is not None:
-                try:
-                    thread.join(timeout=15.0)
-                except Exception:
-                    pass
         if self.hotkeys:
             self.hotkeys.stop()
         if self.tray:
@@ -1811,17 +1837,33 @@ def run_uninstall() -> int:
     return 0
 
 
+def show_already_running() -> None:
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showinfo(APP_NAME, "Shotmill is already running. "
+                                  "Open it from its icon near the clock.",
+                        parent=root)
+    root.destroy()
+
+
 def main() -> None:
     if "--selftest" in sys.argv:
         raise SystemExit(run_selftest())
     if "--uninstall" in sys.argv:
         raise SystemExit(run_uninstall())
-    hold_app_mutex()
+    instance = SingleInstance()
+    if not instance.first:
+        # Started with Windows and by hand at once: nothing to show.
+        if "--minimized" not in sys.argv and not instance.show_running():
+            show_already_running()
+        return
     try:
         pip_integrate()
     except Exception:
         pass
-    ShotmillApp().run()
+    app = ShotmillApp()
+    instance.on_show(lambda: app.run_in_ui(app.show_window))
+    app.run()
 
 
 if __name__ == "__main__":
