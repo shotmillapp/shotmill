@@ -155,7 +155,10 @@ def make_shortcut(target: Path, link: Path, icon: Optional[Path] = None) -> bool
     lines.append("$s.Save()")
     try:
         link.parent.mkdir(parents=True, exist_ok=True)
-        result = hidden_run(["powershell", "-NoProfile", "-NonInteractive",
+        # The full path, so that no other powershell.exe is started.
+        powershell = Path(os.environ["SystemRoot"], "System32",
+                          "WindowsPowerShell", "v1.0", "powershell.exe")
+        result = hidden_run([str(powershell), "-NoProfile", "-NonInteractive",
                              "-Command", "; ".join(lines)],
                             capture_output=True, timeout=60)
         return result.returncode == 0 and link.exists()

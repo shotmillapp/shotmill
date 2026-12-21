@@ -1679,25 +1679,14 @@ class ShotmillApp:
         self.root.mainloop()
 
 
-def run_selftest() -> int:
-    import tempfile
-
+def _selftest_capture(out_dir: Path, lines: list, require) -> None:
     from shotmill.core.recorder import FFMPEG
-
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
-
-    out_dir = Path(tempfile.gettempdir()) / "shotmill_selftest"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    lines = []
 
     capture = ScreenCapture()
     image = capture.grab(capture.virtual_geometry())
     shot = out_dir / "selftest.png"
     image.save(shot)
+    require("screenshot", image.convert("RGB").getbbox())
     lines.append(f"Screenshot: {shot} ({shot.stat().st_size} bytes, {image.size[0]}x{image.size[1]})")
     lines.append(f"Capture mode: {capture.mode.upper()}"
                  + (f" ({capture.dxgi_error})" if capture.mode != "dxgi" else ""))
@@ -1711,30 +1700,65 @@ def run_selftest() -> int:
     lines.append(f"Frames: {rec.frames}")
     if rec.error:
         lines.append(f"Recording error: {rec.error}")
+    # Four seconds at 15 fps.
+    require("video", not rec.error and rec.frames >= 45
+            and video.exists() and video.stat().st_size)
     if rec._audio and rec._audio.errors:
         lines.append(f"Audio errors: {rec._audio.errors}")
     lines.append(f"ffmpeg: {FFMPEG}")
+
+
+def run_selftest() -> int:
+    """Try the main functions and print a report. Returns 1 if one fails.
+
+    Missing audio devices and DXGI are only reported: a build server has
+    neither."""
+    import tempfile
+
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+    out_dir = Path(tempfile.gettempdir()) / "shotmill_selftest"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = []
+    failed = []
+
+    def require(name: str, ok: object) -> None:
+        if not ok:
+            failed.append(name)
+
+    try:
+        _selftest_capture(out_dir, lines, require)
+    except Exception as exc:
+        lines.append(f"Capture error: {exc}")
+        failed.append("capture")
 
     try:
         from PIL import Image
 
         from shotmill.core.gifexport import ffmpeg_gif_available, record_gif
 
-        vx, vy, vw, vh = capture.virtual_geometry()
+        vx, vy, vw, vh = ScreenCapture(use_dxgi=False).virtual_geometry()
         width = min(640, max(64, vw - 8))
         height = min(360, max(64, vh - 8))
         gif = record_gif((vx, vy, width, height), str(out_dir),
                          prefix="selftest_gif", seconds=2.0, fps=15)
         if gif is None:
             lines.append('GIF: not created')
+            failed.append("GIF")
         else:
             probe = Image.open(gif)
+            require("GIF", getattr(probe, 'n_frames', 1) > 1)
             lines.append(f"GIF: {gif.name} ({gif.stat().st_size} bytes, "
                          f"{getattr(probe, 'n_frames', 1)} frames, "
                          f"{probe.size[0]}x{probe.size[1]}, encoder="
                          f"{'ffmpeg' if ffmpeg_gif_available() else 'Pillow'})")
     except Exception as exc:
         lines.append(f"GIF error: {exc}")
+        failed.append("GIF")
     lines.append(f"Microphones: {list_microphones()}")
     lines.append(f"Audio output devices: {list_system_outputs()}")
 
@@ -1745,10 +1769,13 @@ def run_selftest() -> int:
 
         probe = Image.new("RGB", (64, 48), (12, 200, 90))
         ok = set_image(probe)
+        size = get_image_size()
         lines.append(f"Clipboard: write={'OK' if ok else 'no'}, "
-                     f"image size={get_image_size()}")
+                     f"image size={size}")
+        require("clipboard", ok and size == probe.size)
     except Exception as exc:
         lines.append(f"Clipboard error: {exc}")
+        failed.append("clipboard")
 
     try:
         from shotmill.core import theme as ui_theme
@@ -1770,9 +1797,11 @@ def run_selftest() -> int:
         lines.append(f"DejaVu fonts: registration={'OK' if registered else 'no'}, "
                      f"file={'present' if font_file else 'no'}, "
                      f"tk={', '.join(families) if families else 'not found'}")
+        require("fonts", registered and font_file)
         lines.append(f"Display scaling: {round(ui_theme.dpi_scale() * 100)}%")
     except Exception as exc:
         lines.append(f"Font error: {exc}")
+        failed.append("fonts")
 
     try:
         from shotmill.core.hotkeys import (MOD_ALT, MOD_CONTROL, GlobalHotkey,
@@ -1785,6 +1814,7 @@ def run_selftest() -> int:
         alive = bool(listener._listener is not None and listener._listener.is_alive())
         lines.append(f"Keyboard listener (pynput): {'OK' if alive else 'unavailable'}"
                      + (f", error: {listener.error}" if listener.error else ""))
+        require("keyboard listener", alive)
         listener.stop()
 
         hook = KeyboardHook(lambda vk, pressed: False)
@@ -1792,6 +1822,7 @@ def run_selftest() -> int:
         lines.append(f"Low-level hook (WH_KEYBOARD_LL): "
                      f"{'OK' if hook_ok else 'unavailable'}"
                      + (f", error: {hook.error}" if hook.error else ""))
+        require("low-level hook", hook_ok)
         hook.stop()
 
         probe = GlobalHotkey(0x7B, MOD_CONTROL | MOD_ALT, 0xB02)
@@ -1799,6 +1830,7 @@ def run_selftest() -> int:
         time.sleep(0.4)
         lines.append(f"System shortcut (RegisterHotKey): "
                      f"{'OK' if probe.registered else 'unavailable'}")
+        require("system shortcut", probe.registered)
         probe.stop()
 
         watcher = KeyWatcher()
@@ -1807,9 +1839,12 @@ def run_selftest() -> int:
         watch_alive = bool(watcher._thread is not None and watcher._thread.is_alive())
         lines.append(f"Keyboard polling (GetAsyncKeyState): "
                      f"{'OK' if watch_alive else 'unavailable'}")
+        require("keyboard polling", watch_alive)
         watcher.stop()
     except Exception as exc:
         lines.append(f"Shortcut error: {exc}")
+        failed.append("shortcuts")
+    lines.append(f"Result: {'FAILED: ' + ', '.join(failed) if failed else 'OK'}")
 
     report = "\n".join(lines)
     report_path = out_dir / "selftest.txt"
@@ -1818,7 +1853,7 @@ def run_selftest() -> int:
         print(report)
     except Exception:
         pass
-    return 0
+    return 1 if failed else 0
 
 
 def run_uninstall() -> int:
