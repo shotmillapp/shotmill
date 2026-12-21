@@ -36,11 +36,12 @@ MAX_FRAME_GAP = 10.0
 
 
 def audio_filter(count: int, seconds: float) -> str:
-    """Mix the sources and make the sound exactly as long as the video.
+    """Mix the sources and end the sound no later than the video.
 
-    A source that stopped early, such as an unplugged microphone, is followed
-    by silence; it must not cut the video short."""
-    fit = f"apad,atrim=end={seconds:.6f}[a]"
+    Use only filters that scripts/build_ffmpeg.sh enables. The sound may be
+    shorter, for example after a microphone was unplugged: the rest of the
+    video is silent. ffmpeg's -shortest would cut the video instead."""
+    fit = f"atrim=end={seconds:.6f}[a]"
     if count <= 1:
         return f"[1:a]aformat=channel_layouts=stereo,{fit}"
     refs = "".join(f"[{i}:a]" for i in range(1, 1 + count))

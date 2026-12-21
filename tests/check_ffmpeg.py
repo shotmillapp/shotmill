@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 from shotmill.core.recorder import audio_filter  # noqa: E402
 
 W, H, FPS, FRAMES = 320, 180, 30, 45
+SECONDS = FRAMES / FPS
 
 
 def run(exe, args, stdin=None):
@@ -92,19 +93,19 @@ def main() -> int:
             "-pix_fmt", "yuv420p", str(video)], raw)),
         ("mux video with one audio track", lambda: run(exe, [
             "-i", str(video), "-i", str(sys_wav),
-            "-filter_complex", audio_filter(1), "-map", "0:v", "-map", "[a]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest",
+            "-filter_complex", audio_filter(1, SECONDS), "-map", "0:v", "-map", "[a]",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
             str(work / "one.mp4")])),
         ("mix two tracks with overlay", lambda: run(exe, [
             "-i", str(video), "-i", str(sys_wav), "-i", str(mic_wav), "-i", str(overlay),
             "-filter_complex",
-            "[0:v][3:v]overlay=0:0:format=auto[v];" + audio_filter(2),
+            "[0:v][3:v]overlay=0:0:format=auto[v];" + audio_filter(2, SECONDS),
             "-map", "[v]", "-map", "[a]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-shortest", str(work / "two.mp4")])),
+            "-c:a", "aac", "-b:a", "160k", str(work / "two.mp4")])),
         ("mix to WAV", lambda: run(exe, [
             "-i", str(sys_wav), "-i", str(mic_wav), "-filter_complex",
-            audio_filter(2).replace("[1:a][2:a]", "[0:a][1:a]"),
+            audio_filter(2, SECONDS).replace("[1:a][2:a]", "[0:a][1:a]"),
             "-map", "[a]", "-c:a", "pcm_s16le", str(work / "mix.wav")])),
         ("GIF with fixed palette", lambda: run(exe, [
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "15",
