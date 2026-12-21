@@ -91,6 +91,10 @@ def _render_cursor(hcursor) -> Tuple[Optional[Image.Image], Tuple[int, int]]:
     if not user32.GetIconInfo(hcursor, ctypes.byref(icon)):
         return None, (0, 0)
     hotspot = (int(icon.xHotspot), int(icon.yHotspot))
+    # GetIconInfo creates these bitmaps; the caller must delete them.
+    for handle in (icon.hbmMask, icon.hbmColor):
+        if handle:
+            gdi32.DeleteObject(ctypes.c_void_p(handle))
     screen_dc = user32.GetDC(None)
     mem_dc = None
     bitmap = None
@@ -186,14 +190,19 @@ def draw_cursor(image: Image.Image,
         else:
             left, top = int(region[0]), int(region[1])
 
-        x = position[0] - left - hotspot[0]
-        y = position[1] - top - hotspot[1]
+        # The cursor image has its hotspot at (MARGIN, MARGIN).
+        x = position[0] - left - MARGIN
+        y = position[1] - top - MARGIN
         if x < -cursor.width or y < -cursor.height:
             return image
         if x >= image.width or y >= image.height:
             return image
+        # Draw on a copy: the caller may keep the image and reuse it as the
+        # next frame, and the cursor must not stay in it.
         if image.mode != "RGB":
             image = image.convert("RGB")
+        else:
+            image = image.copy()
         image.paste(cursor, (x, y), cursor)
         return image
     except Exception:
