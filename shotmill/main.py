@@ -941,8 +941,12 @@ class ShotmillApp:
             def on_limit(reason: str) -> None:
                 self._gif_queue.put(("limit", reason))
 
+            def on_saving() -> None:
+                self._gif_queue.put(("saving",))
+
             self._gif_on_progress = on_progress
             self._gif_on_limit = on_limit
+            self._gif_on_saving = on_saving
 
             self.gif_indicator.limit = seconds
 
@@ -1013,7 +1017,8 @@ class ShotmillApp:
                                   max_width=opts["max_width"],
                                   on_progress=self._gif_on_progress,
                                   control=self._gif_control,
-                                  on_limit=self._gif_on_limit)
+                                  on_limit=self._gif_on_limit,
+                                  on_saving=self._gif_on_saving)
                 self._gif_queue.put(("done", path, None))
             except Exception as exc:
                 self._gif_queue.put(("done", None, str(exc)))
@@ -1061,7 +1066,7 @@ class ShotmillApp:
         control.cancel()
         self.set_status('GIF recording canceled')
 
-    def _close_gif_overlay(self) -> None:
+    def _close_gif_drawing(self) -> None:
         drawing = getattr(self, "gif_drawing", None)
         self.gif_drawing = None
         if drawing is not None:
@@ -1069,6 +1074,9 @@ class ShotmillApp:
                 drawing.close()
             except Exception:
                 pass
+
+    def _close_gif_overlay(self) -> None:
+        self._close_gif_drawing()
         try:
             self.gif_indicator.hide()
         except Exception:
@@ -1171,6 +1179,15 @@ class ShotmillApp:
                     self.gif_indicator.set_saving()
                 except Exception:
                     pass
+            elif kind == "saving":
+                # A long GIF takes a while to encode: free the screen now.
+                self._gif_saving = True
+                self.set_status('Saving GIF…')
+                self._close_gif_drawing()
+                try:
+                    self.gif_indicator.set_saving()
+                except Exception:
+                    pass
             elif kind == "done":
                 path, error = item[1], item[2]
                 self._gif_queue = None
@@ -1204,6 +1221,9 @@ class ShotmillApp:
                     self.notify_saved('GIF saved', path)
                 else:
                     self.set_status('GIF could not be created')
+                if self._quitting:
+                    self.on_exit()
+                    return
 
     def pick_region(self):
         virtual = self.capture.virtual_geometry()
@@ -1600,11 +1620,15 @@ class ShotmillApp:
         """Finish a running recording, with its sound, before Shotmill quits.
 
         Returns False when there is nothing to wait for. Otherwise
-        _end_finalizing() calls on_exit() again once the file is saved."""
+        _end_finalizing() or, for a GIF, _poll_gif_queue() calls on_exit()
+        again once the file is saved."""
         if self.recorder is not None and self._record_started:
             self._main_before_record = "hidden"
             self.stop_recording()
-        if not self._finalizing:
+        gif = self._gif_control is not None and bool(self._gif_started)
+        if gif and not self._gif_control.stopped:
+            self.stop_gif()
+        if not self._finalizing and not gif:
             return False
         self._quitting = True
         self._hidden = True

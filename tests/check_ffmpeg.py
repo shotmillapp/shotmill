@@ -31,6 +31,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from shotmill.core import gifexport  # noqa: E402
 from shotmill.core.recorder import audio_filter  # noqa: E402
 
 W, H, FPS, FRAMES = 320, 180, 30, 45
@@ -86,6 +87,22 @@ def main() -> int:
     palette = work / "palette.png"
     Image.new("P", (16, 16)).save(palette)
 
+    def gif_from_video() -> None:
+        size, source, colors = (W, H), work / "temp.mp4", work / "colors.png"
+        temp = gifexport._TempVideo((0, 0, W, H), FPS, size, work, "temp")
+        run(exe, ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                  "-r", str(FPS), "-i", "-", *temp._video_args(), str(source)], raw)
+        run(exe, gifexport.palette_command(source, colors, size, FRAMES)[4:])
+        parts = [work / "part0.gif", work / "part1.gif"]
+        half = FRAMES // 2
+        run(exe, gifexport.gif_command(source, colors, parts[0], size, FPS, 0, half)[4:])
+        run(exe, gifexport.gif_command(source, colors, parts[1], size, FPS, half,
+                                       FRAMES - half)[4:])
+        gifexport.join_gifs(parts, work / "joined.gif")
+        gif = Image.open(work / "joined.gif")
+        if gif.n_frames != FRAMES:
+            raise RuntimeError(f"{gif.n_frames} frames, not {FRAMES}")
+
     checks = [
         ("rawvideo to H.264 MP4", lambda: run(exe, [
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
@@ -116,6 +133,7 @@ def main() -> int:
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "2",
             "-i", "-", "-vf", "split[a][b];[a]palettegen=max_colors=16[p];[b][p]paletteuse",
             "-loop", "0", str(work / "gen.gif")], raw)),
+        ("GIF from a temporary video", gif_from_video),
         ("extract a frame to PNG", lambda: run(exe, [
             "-i", str(work / "two.mp4"), "-vf", "select=eq(n\\,20)", "-vframes", "1",
             str(work / "frame.png")])),

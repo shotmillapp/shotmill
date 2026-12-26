@@ -128,8 +128,7 @@ class Recorder:
             "-f", "rawvideo", "-pix_fmt", "rgb24",
             "-s", f"{width}x{height}", "-r", str(self.fps),
             "-i", "-", "-an",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(self.quality),
-            "-pix_fmt", "yuv420p",
+            *self._video_args(),
             str(self.video_path),
         ]
         self._proc = hidden_popen(
@@ -148,6 +147,10 @@ class Recorder:
         self._writer.start()
         self._thread = threading.Thread(target=self._loop, name="recorder", daemon=True)
         self._thread.start()
+
+    def _video_args(self) -> List[str]:
+        return ["-c:v", "libx264", "-preset", "veryfast",
+                "-crf", str(self.quality), "-pix_fmt", "yuv420p"]
 
     def _target_size(self) -> Tuple[int, int]:
         left, top, width, height = self.region or self._capture.virtual_geometry()
@@ -287,12 +290,20 @@ class Recorder:
     def audio_errors(self) -> List[str]:
         return list(self._audio.errors) if self._audio else []
 
-    def stop(self) -> Path:
+    @property
+    def capturing(self) -> bool:
+        """False once the capture ended, also after an error."""
+        return bool(self._thread and self._thread.is_alive())
+
+    def _finish_video(self) -> None:
         self._stop.set()
         if not self._join_threads(10.0):
             self._close_stdin()
 
         self._wait_ffmpeg()
+
+    def stop(self) -> Path:
+        self._finish_video()
 
         if self._audio:
             self._audio.stop()
