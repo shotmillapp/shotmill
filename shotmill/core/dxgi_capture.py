@@ -194,6 +194,7 @@ class DxgiCapture:
         self.device_name = ""
         self.warm = False
         self._last_full = None
+        self._raw_mode = "BGRX"
         self._reduplicated_at = 0.0
         self._init()
 
@@ -427,8 +428,11 @@ class DxgiCapture:
 
     @staticmethod
     def _is_blank(array) -> bool:
+        # The fourth byte is not a color and can be 255 in a black frame.
         try:
-            return int(array.max()) == 0
+            if array[::16, ::16, :3].any():
+                return False
+            return not array[:, :, :3].any()
         except Exception:
             return False
 
@@ -491,7 +495,10 @@ class DxgiCapture:
         else:
             part = array
         try:
-            return Image.fromarray(np.ascontiguousarray(part), "RGB")
+            height, width = part.shape[:2]
+            return Image.frombytes("RGB", (width, height),
+                                   np.ascontiguousarray(part),
+                                   "raw", self._raw_mode)
         except Exception:
             return None
 
@@ -615,12 +622,9 @@ class DxgiCapture:
             return None
         buf = buf[:height * pitch].reshape(height, pitch)
         buf = buf[:, :width * 4].reshape(height, width, 4)
-        if fmt in _BGRA_FORMATS:
-            rgb = buf[:, :, [2, 1, 0]]
-        else:
-            rgb = buf[:, :, 0:3]
-
-        return np.ascontiguousarray(rgb)
+        # Pillow reorders the colors, and only in the captured region.
+        self._raw_mode = "BGRX" if fmt in _BGRA_FORMATS else "RGBX"
+        return buf.copy()
 
     def close(self) -> None:
         with self._lock:

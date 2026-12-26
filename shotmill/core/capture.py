@@ -38,6 +38,12 @@ Rect = Tuple[int, int, int, int]
 STALE_CHECK_SECONDS = 1.0
 # After this many missed changes the recording continues with GDI.
 MISSED_CHANGES_BEFORE_GDI = 2
+# When DXGI fails during a recording, the last frame is reused for this long
+# while DXGI recovers. GDI, which is slower, is used after that.
+RECOVERY_SECONDS = 0.04
+# A recording continues with GDI once DXGI has returned only black frames for
+# this long while GDI showed a picture.
+BLACK_SECONDS = 0.2
 
 _DXGI_SHARED = None
 _DXGI_LOCK = threading.Lock()
@@ -63,10 +69,13 @@ class ScreenCapture:
         self._dxgi = None
         self._dxgi_failed = False
         self._dxgi_no_change = False
+        self._dxgi_recovering = False
+        self._dxgi_black = False
         self._last_frame: Optional[Image.Image] = None
         self._last_region: Optional[Rect] = None
         self._last_frame_at = 0.0
         self._missed_changes = 0
+        self._black_since: Optional[float] = None
         self.mode = "gdi"
         self.dxgi_error: Optional[str] = None
         if use_dxgi:
@@ -100,22 +109,29 @@ class ScreenCapture:
         otherwise. Recording passes reuse_last_frame=True: between frames an
         unchanged screen is normal, so the last frame of this recording is
         reused. A frame from before this recording is never reused, and a
-        reused frame is checked against GDI every STALE_CHECK_SECONDS.
+        reused frame is checked against GDI every STALE_CHECK_SECONDS. A
+        recording never waits for a failed DXGI: the next frame tries again.
 
         Without a region the image covers all monitors."""
         if self._dxgi is not None and not self._dxgi_failed:
-            image = self._grab_dxgi(region, dxgi_timeout_ms)
+            image = self._grab_dxgi(region, dxgi_timeout_ms,
+                                    recording=reuse_last_frame)
             if image is not None:
                 self.mode = "dxgi"
+                self._black_since = None
                 if reuse_last_frame:
                     self._remember(image, region)
                 return self._with_cursor(image, region, with_cursor)
-            if reuse_last_frame and self._dxgi_no_change:
-                image = self._unchanged_frame(region)
+            if reuse_last_frame:
+                if self._dxgi_no_change:
+                    image = self._unchanged_frame(region)
+                elif self._dxgi_recovering:
+                    image = self._recent_frame(region)
                 if image is not None:
                     return self._with_cursor(image, region, with_cursor)
         image = self._grab_gdi(region)
         if reuse_last_frame:
+            self._check_black(image)
             self._remember(image, region)
         return self._with_cursor(image, region, with_cursor)
 
@@ -137,9 +153,35 @@ class ScreenCapture:
             return last
         fresh = self._grab_gdi(region)
         if _differs(fresh, last):
+            # The change can also have come just now, during the GDI capture.
+            image = self._grab_dxgi(region, 15, recording=True)
+            if image is not None:
+                self._remember(image, region)
+                return image
             self._missed_change()
         self._remember(fresh, region)
         return fresh
+
+    def _recent_frame(self, region: Optional[Rect]) -> Optional[Image.Image]:
+        """The last frame of this recording, while DXGI recovers."""
+        if (self._last_region == region
+                and time.monotonic() - self._last_frame_at < RECOVERY_SECONDS):
+            return self._last_frame
+        return None
+
+    def _check_black(self, image: Image.Image) -> None:
+        """Stop using DXGI when it keeps returning black frames.
+
+        One black frame is normal while an application switches to full
+        screen, and the screen itself can be black."""
+        if not self._dxgi_black or image.getbbox() is None:
+            self._black_since = None
+            return
+        now = time.monotonic()
+        if self._black_since is None:
+            self._black_since = now
+        elif now - self._black_since >= BLACK_SECONDS:
+            self._dxgi_failed = True
 
     def _missed_change(self) -> None:
         self._missed_changes += 1
@@ -169,8 +211,11 @@ class ScreenCapture:
             return image
 
     def _grab_dxgi(self, region: Optional[Rect],
-                   timeout_ms: int = 250) -> Optional[Image.Image]:
+                   timeout_ms: int = 250,
+                   recording: bool = False) -> Optional[Image.Image]:
         self._dxgi_no_change = False
+        self._dxgi_recovering = False
+        self._dxgi_black = False
         capture = self._dxgi
         if capture is None:
             return None
@@ -179,7 +224,10 @@ class ScreenCapture:
             # monitors, or a region across two of them, comes from GDI.
             if not capture.contains(region or self.virtual_geometry()):
                 return None
+            # Between retries the capture sleeps, which a recording shows as
+            # a freeze.
             image = capture.grab(region, timeout_ms=timeout_ms,
+                                 retries=1 if recording else 3,
                                  reuse_last_frame=False)
         except Exception as exc:
             self.dxgi_error = str(exc)
@@ -188,7 +236,10 @@ class ScreenCapture:
             self.dxgi_error = capture.error or 'DXGI did not return the frame'
             no_new = getattr(capture, "NO_NEW_IMAGE_ERROR", None)
             self._dxgi_no_change = bool(no_new) and capture.error == no_new
-            if capture.error and capture.error == getattr(capture, "BLACK_FRAME_ERROR", None):
+            self._dxgi_black = bool(capture.error) and capture.error == getattr(
+                capture, "BLACK_FRAME_ERROR", None)
+            self._dxgi_recovering = not (self._dxgi_no_change or self._dxgi_black)
+            if self._dxgi_black and not recording:
                 self._dxgi_failed = True
         return image
 
@@ -202,7 +253,7 @@ class ScreenCapture:
                 left, top, width, height = region
                 mon = {"left": left, "top": top, "width": width, "height": height}
             raw = sct.grab(mon)
-            return Image.frombytes("RGB", raw.size, raw.rgb)
+            return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
     def close(self) -> None:
         with self._lock:

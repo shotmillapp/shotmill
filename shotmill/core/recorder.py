@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import queue
 import subprocess
 import threading
 import time
@@ -33,6 +34,9 @@ __all__ = ["Recorder", "hidden_popen", "FFMPEG", "audio_filter"]
 
 # A longer gap between two frames means the computer was asleep, not slow.
 MAX_FRAME_GAP = 10.0
+# Frames that wait for the encoder. They cover a short delay in FFmpeg; each
+# one is a full uncompressed picture.
+QUEUED_FRAMES = 6
 
 
 def audio_filter(count: int, seconds: float) -> str:
@@ -79,6 +83,11 @@ class Recorder:
         self._proc: Optional[subprocess.Popen] = None
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        self._writer: Optional[threading.Thread] = None
+        # A picture and how many frames of the video it fills; None at the end.
+        self._queue: "queue.Queue[Optional[Tuple[Image.Image, int]]]" = queue.Queue(
+            maxsize=QUEUED_FRAMES)
+        self._write_failed = threading.Event()
         self._paused = threading.Event()
         self._lock = threading.Lock()
 
@@ -134,6 +143,9 @@ class Recorder:
 
         # After the audio devices are found, which can take a while.
         self.started_at = time.time()
+        self._writer = threading.Thread(target=self._write_frames,
+                                        name="recorder-writer", daemon=True)
+        self._writer.start()
         self._thread = threading.Thread(target=self._loop, name="recorder", daemon=True)
         self._thread.start()
 
@@ -146,21 +158,21 @@ class Recorder:
         return max(2, width - width % 2), max(2, height - height % 2)
 
     def _loop(self) -> None:
-        target_w, target_h = self._target_size()
+        """Capture the screen. _write_frames() sends the pictures to FFmpeg, so
+        the next capture does not wait for the encoder."""
         frame_index = 0
-        previous: Optional[bytes] = None
+        previous: Optional[Image.Image] = None
         try:
             while not self._stop.is_set():
                 if self._paused.is_set():
                     time.sleep(0.02)
                     continue
 
-                img = self._capture.grab(self.region, dxgi_timeout_ms=15,
+                # Take the newest image and do not wait for the next one: the
+                # wait can end after the time for this frame.
+                img = self._capture.grab(self.region, dxgi_timeout_ms=0,
                                          with_cursor=True,
                                          reuse_last_frame=True)
-                if img.width != target_w or img.height != target_h:
-                    img = img.resize((target_w, target_h), Image.BILINEAR)
-                payload = img.tobytes()
                 # The file plays at a constant fps. When a capture took longer
                 # than one frame, repeat the previous frame for the time that
                 # passed; otherwise the video would play too fast.
@@ -169,14 +181,14 @@ class Recorder:
                     with self._pause_lock:
                         self._paused_total += missed / float(self.fps)
                     missed = 0
-                for _ in range(missed):
-                    if not self._write(previous or payload):
+                if missed > 0:
+                    if not self._put((previous or img, missed)):
                         break
-                    frame_index += 1
-                if self._write(payload):
-                    frame_index += 1
-                previous = payload
-                self.frames = frame_index
+                    frame_index += missed
+                if not self._put((img, 1)):
+                    break
+                frame_index += 1
+                previous = img
 
                 deadline = (self.started_at + self.paused_seconds
                             + frame_index / float(self.fps))
@@ -186,11 +198,38 @@ class Recorder:
         except Exception as exc:
             self.error = str(exc)
         finally:
+            self._put(None)
+
+    def _put(self, item: Optional[Tuple[Image.Image, int]]) -> bool:
+        """Queue a picture. False once FFmpeg no longer takes frames."""
+        while not self._write_failed.is_set():
             try:
-                if self._proc and self._proc.stdin:
-                    self._proc.stdin.close()
-            except Exception:
-                pass
+                self._queue.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def _write_frames(self) -> None:
+        size = self._target_size()
+        try:
+            while True:
+                item = self._queue.get()
+                if item is None:
+                    return
+                img, count = item
+                if img.size != size:
+                    img = img.resize(size, Image.BILINEAR)
+                payload = img.tobytes()
+                for _ in range(count):
+                    if not self._write(payload):
+                        return
+                    self.frames += 1
+        except Exception as exc:
+            self.error = str(exc)
+        finally:
+            self._write_failed.set()
+            self._close_stdin()
 
     def _frames_due(self) -> int:
         """How many frames the video should have by now."""
@@ -250,10 +289,8 @@ class Recorder:
 
     def stop(self) -> Path:
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=10.0)
-            if self._thread.is_alive():
-                self._close_stdin()
+        if not self._join_threads(10.0):
+            self._close_stdin()
 
         self._wait_ffmpeg()
 
@@ -270,8 +307,7 @@ class Recorder:
 
     def abort(self) -> Optional[Path]:
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=5.0)
+        self._join_threads(5.0)
         self._close_stdin()
         if self._proc:
             try:
@@ -305,6 +341,16 @@ class Recorder:
         except Exception:
             pass
         return saved
+
+    def _join_threads(self, timeout: float) -> bool:
+        """Wait until the captured frames are written. False on a timeout."""
+        deadline = time.monotonic() + timeout
+        for thread in (self._thread, self._writer):
+            if thread:
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
+                if thread.is_alive():
+                    return False
+        return True
 
     def _close_stdin(self) -> None:
         try:
