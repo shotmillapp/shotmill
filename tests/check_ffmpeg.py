@@ -31,9 +31,11 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from shotmill.core import gifexport  # noqa: E402
 from shotmill.core.recorder import audio_filter  # noqa: E402
 
 W, H, FPS, FRAMES = 320, 180, 30, 45
+SECONDS = FRAMES / FPS
 
 
 def run(exe, args, stdin=None):
@@ -85,6 +87,22 @@ def main() -> int:
     palette = work / "palette.png"
     Image.new("P", (16, 16)).save(palette)
 
+    def gif_from_video() -> None:
+        size, source, colors = (W, H), work / "temp.mp4", work / "colors.png"
+        temp = gifexport._TempVideo((0, 0, W, H), FPS, size, work, "temp")
+        run(exe, ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                  "-r", str(FPS), "-i", "-", *temp._video_args(), str(source)], raw)
+        run(exe, gifexport.palette_command(source, colors, size, FRAMES)[4:])
+        parts = [work / "part0.gif", work / "part1.gif"]
+        half = FRAMES // 2
+        run(exe, gifexport.gif_command(source, colors, parts[0], size, FPS, 0, half)[4:])
+        run(exe, gifexport.gif_command(source, colors, parts[1], size, FPS, half,
+                                       FRAMES - half)[4:])
+        gifexport.join_gifs(parts, work / "joined.gif")
+        gif = Image.open(work / "joined.gif")
+        if gif.n_frames != FRAMES:
+            raise RuntimeError(f"{gif.n_frames} frames, not {FRAMES}")
+
     checks = [
         ("rawvideo to H.264 MP4", lambda: run(exe, [
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
@@ -92,19 +110,19 @@ def main() -> int:
             "-pix_fmt", "yuv420p", str(video)], raw)),
         ("mux video with one audio track", lambda: run(exe, [
             "-i", str(video), "-i", str(sys_wav),
-            "-filter_complex", audio_filter(1), "-map", "0:v", "-map", "[a]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest",
+            "-filter_complex", audio_filter(1, SECONDS), "-map", "0:v", "-map", "[a]",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
             str(work / "one.mp4")])),
         ("mix two tracks with overlay", lambda: run(exe, [
             "-i", str(video), "-i", str(sys_wav), "-i", str(mic_wav), "-i", str(overlay),
             "-filter_complex",
-            "[0:v][3:v]overlay=0:0:format=auto[v];" + audio_filter(2),
+            "[0:v][3:v]overlay=0:0:format=auto[v];" + audio_filter(2, SECONDS),
             "-map", "[v]", "-map", "[a]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-shortest", str(work / "two.mp4")])),
+            "-c:a", "aac", "-b:a", "160k", str(work / "two.mp4")])),
         ("mix to WAV", lambda: run(exe, [
             "-i", str(sys_wav), "-i", str(mic_wav), "-filter_complex",
-            audio_filter(2).replace("[1:a][2:a]", "[0:a][1:a]"),
+            audio_filter(2, SECONDS).replace("[1:a][2:a]", "[0:a][1:a]"),
             "-map", "[a]", "-c:a", "pcm_s16le", str(work / "mix.wav")])),
         ("GIF with fixed palette", lambda: run(exe, [
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "15",
@@ -115,6 +133,7 @@ def main() -> int:
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "2",
             "-i", "-", "-vf", "split[a][b];[a]palettegen=max_colors=16[p];[b][p]paletteuse",
             "-loop", "0", str(work / "gen.gif")], raw)),
+        ("GIF from a temporary video", gif_from_video),
         ("extract a frame to PNG", lambda: run(exe, [
             "-i", str(work / "two.mp4"), "-vf", "select=eq(n\\,20)", "-vframes", "1",
             str(work / "frame.png")])),

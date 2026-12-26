@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tkinter as tk
 from pathlib import Path
@@ -32,7 +33,9 @@ C = theme_colors("overlay")
 
 def open_in_folder(path: Path) -> None:
     try:
-        subprocess.Popen(f'explorer.exe /select,"{Path(path)}"')
+        # The full path, so that no other explorer.exe is started.
+        explorer = os.path.join(os.environ["SystemRoot"], "explorer.exe")
+        subprocess.Popen(f'"{explorer}" /select,"{Path(path)}"')
     except Exception:
         pass
 

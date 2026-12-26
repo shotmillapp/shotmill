@@ -37,13 +37,14 @@ from shotmill.core.gifexport import GifControl, record_gif
 from shotmill.core.hotkeys import HotkeyRegistry
 from shotmill.core.hotkey_picker import HotkeyPicker
 from shotmill.core.install import (autostart_command, autostart_enabled,
-                                   autostart_value, current_exe, hold_app_mutex,
+                                   autostart_value, current_exe,
                                    installed_exe, is_frozen, is_installed,
                                    pip_cleanup, pip_integrate, set_autostart)
 from shotmill.core.recorder import Recorder
 from shotmill.core.recindicator import RecordIndicator
 from shotmill.core.region import select_region
 from shotmill.core.settings import Settings
+from shotmill.core.single_instance import SingleInstance
 from shotmill.core.strokes import StrokeStore
 from shotmill.core.toast import Toast
 from shotmill.core.tray import Tray
@@ -65,6 +66,8 @@ GIF_DURATIONS = {
     '2 minutes': 120,
 }
 GIF_DURATION_LABELS = {seconds: label for label, seconds in GIF_DURATIONS.items()}
+HOTKEY_ACTIONS = (("region_shot", 'Region screenshot'),
+                  ("toggle_record", 'Video recording'))
 
 AUDIO_LABELS = {
     "none": 'No audio',
@@ -139,6 +142,10 @@ class ShotmillApp:
         self.hotkeys = None
         self.tray: Optional[Tray] = None
         self._hidden = False
+        self._exiting = False
+        # Quit was chosen, but a recording is still being saved.
+        self._quitting = False
+        self._selecting = False
         self._main_before_record = "hidden"
 
         ui_theme.register_fonts()
@@ -172,6 +179,13 @@ class ShotmillApp:
         self._gif_on_progress = None
         self._gif_on_limit = None
         self.gif_drawing = None
+        # The screenshot editor. Kept apart from self.drawing, which is the
+        # video recording overlay, so a screenshot never replaces it.
+        self.shot_drawing: Optional[DrawingSession] = None
+        # The editor keeps itself on top too; without this both would raise
+        # themselves in turn and flicker.
+        for indicator in (self.indicator, self.gif_indicator):
+            indicator.stay_below = lambda: self.shot_drawing is not None
 
         self._gif_thread = None
 
@@ -213,7 +227,7 @@ class ShotmillApp:
         return photos
 
     def _on_root_unmap(self, _event=None) -> None:
-        for name in ("drawing", "gif_drawing"):
+        for name in ("drawing", "gif_drawing", "shot_drawing"):
             session = getattr(self, name, None)
             if session is not None:
                 try:
@@ -384,7 +398,7 @@ class ShotmillApp:
         self.gif_duration_display = tk.StringVar(
             value=GIF_DURATION_LABELS.get(self.gif_seconds.get(), 'Until stopped'))
         combo = ui.combobox(row, textvariable=self.gif_duration_display,
-                            values=list(GIF_DURATIONS.values()))
+                            values=list(GIF_DURATIONS.keys()))
         combo.pack(side=tk.LEFT)
         combo.bind("<<ComboboxSelected>>", self._on_gif_duration_picked)
         self.tooltip.attach(combo, 'Record until you press Stop or reach the frame limit')
@@ -428,8 +442,7 @@ class ShotmillApp:
 
         card = self._section(inner, 'Keyboard shortcuts')
         self.hotkey_rows = {}
-        for key, label in (("region_shot", 'Region screenshot'),
-                           ("toggle_record", 'Video recording')):
+        for key, label in HOTKEY_ACTIONS:
             row = ttk.Frame(card, style="Card.TFrame")
             row.pack(fill=tk.X, pady=(0, 6))
             ttk.Label(row, text=label, style="CardBody.TLabel", width=18,
@@ -700,8 +713,9 @@ class ShotmillApp:
         self.tray = Tray(
             APP_NAME,
             self._tray_items(),
-            self.show_window,
-            self.on_exit,
+            # pystray calls these on its own thread; Tk must run them.
+            lambda: self._safe(self.show_window),
+            lambda: self._safe(self.on_exit),
 
             default_label='Open Shotmill',
         )
@@ -757,8 +771,14 @@ class ShotmillApp:
 
     def _capture_hotkey(self, key: str) -> None:
         self.hotkeys.stop()
-        picker = HotkeyPicker(self.root, 'Set keyboard shortcut')
+        names = dict(HOTKEY_ACTIONS)
+        taken = {value: names.get(other, other)
+                 for other, value in self.settings.hotkeys.items()
+                 if other != key and value}
+        picker = HotkeyPicker(self.root, 'Set keyboard shortcut', taken=taken)
         description = picker.pick()
+        if self._exiting:
+            return
         if description:
             self.settings.set_hotkey(key, description)
             self._apply_hotkeys()
@@ -770,8 +790,12 @@ class ShotmillApp:
     def _safe(self, fn, *args) -> None:
         self.run_in_ui(lambda: fn(*args))
 
-    def _on_ctrl_c(self, _event=None) -> None:
-        drawing = self.drawing
+    def _on_ctrl_c(self, event=None) -> None:
+        # In a text field Ctrl+C copies the selected text, nothing else.
+        if isinstance(getattr(event, "widget", None),
+                      (tk.Entry, ttk.Entry, tk.Spinbox, tk.Text)):
+            return
+        drawing = self.shot_drawing or self.drawing
         if drawing is not None:
             try:
                 drawing.handle_ctrl_c()
@@ -805,7 +829,29 @@ class ShotmillApp:
             return None
         return max(files, key=lambda p: p.stat().st_mtime)
 
+    def _selection_open(self) -> bool:
+        """True while the screenshot editor or a region selection is open,
+        or Shotmill is about to quit."""
+        if self._quitting:
+            return True
+        if self.shot_drawing is not None:
+            self.set_status('Finish the current screenshot first')
+            return True
+        if self._selecting:
+            self.set_status('Finish selecting the region first')
+            return True
+        return False
+
+    def _select_region(self, *args, **kwargs):
+        self._selecting = True
+        try:
+            return select_region(self.root, *args, **kwargs)
+        finally:
+            self._selecting = False
+
     def take_screenshot(self) -> None:
+        if self._selection_open():
+            return
         try:
             virtual = self.capture.virtual_geometry()
             background = self.capture.grab(virtual)
@@ -827,15 +873,21 @@ class ShotmillApp:
                 on_copy=lambda: self.set_status('Screenshot copied to clipboard'),
                 save_mode=SAVE_MODE,
             )
-            self.drawing = overlay
-            self.root.wait_window(overlay.surface)
-            self.drawing = None
+            self.shot_drawing = overlay
+            try:
+                self.root.wait_window(overlay.surface)
+            finally:
+                self.shot_drawing = None
             if not state["path"]:
                 self.set_status('Screenshot canceled')
         except Exception as exc:
+            if self._exiting:
+                return
             messagebox.showerror('Error', f"Could not capture screenshot: {exc}")
 
     def make_gif(self) -> None:
+        if self._selection_open():
+            return
         if self._gif_control is not None:
             self.set_status('Stop the current GIF recording first')
             return
@@ -849,10 +901,11 @@ class ShotmillApp:
             image = self.capture.grab(virtual)
             when = (f"Recording {seconds} seconds" if seconds
                     else 'Record until stopped')
-            region = select_region(self.root, image, virtual,
-                                   hint=f"Select the GIF recording region. "
-                                        f"Release to confirm. "
-                                        f"{when}. Esc to cancel")
+            region = self._select_region(
+                image, virtual,
+                hint=f"Select the GIF recording region. "
+                     f"Release to confirm. "
+                     f"{when}. Esc to cancel")
             if region is None:
                 self.set_status('GIF canceled')
                 return
@@ -888,8 +941,12 @@ class ShotmillApp:
             def on_limit(reason: str) -> None:
                 self._gif_queue.put(("limit", reason))
 
+            def on_saving() -> None:
+                self._gif_queue.put(("saving",))
+
             self._gif_on_progress = on_progress
             self._gif_on_limit = on_limit
+            self._gif_on_saving = on_saving
 
             self.gif_indicator.limit = seconds
 
@@ -912,6 +969,8 @@ class ShotmillApp:
             self.gif_indicator.raise_top()
             self.btn_gif.configure(state="disabled")
         except Exception as exc:
+            if self._exiting:
+                return
             self._gif_control = None
             self._gif_queue = None
             self._gif_started = 0.0
@@ -958,7 +1017,8 @@ class ShotmillApp:
                                   max_width=opts["max_width"],
                                   on_progress=self._gif_on_progress,
                                   control=self._gif_control,
-                                  on_limit=self._gif_on_limit)
+                                  on_limit=self._gif_on_limit,
+                                  on_saving=self._gif_on_saving)
                 self._gif_queue.put(("done", path, None))
             except Exception as exc:
                 self._gif_queue.put(("done", None, str(exc)))
@@ -1006,7 +1066,7 @@ class ShotmillApp:
         control.cancel()
         self.set_status('GIF recording canceled')
 
-    def _close_gif_overlay(self) -> None:
+    def _close_gif_drawing(self) -> None:
         drawing = getattr(self, "gif_drawing", None)
         self.gif_drawing = None
         if drawing is not None:
@@ -1014,6 +1074,9 @@ class ShotmillApp:
                 drawing.close()
             except Exception:
                 pass
+
+    def _close_gif_overlay(self) -> None:
+        self._close_gif_drawing()
         try:
             self.gif_indicator.hide()
         except Exception:
@@ -1116,6 +1179,15 @@ class ShotmillApp:
                     self.gif_indicator.set_saving()
                 except Exception:
                     pass
+            elif kind == "saving":
+                # A long GIF takes a while to encode: free the screen now.
+                self._gif_saving = True
+                self.set_status('Saving GIF…')
+                self._close_gif_drawing()
+                try:
+                    self.gif_indicator.set_saving()
+                except Exception:
+                    pass
             elif kind == "done":
                 path, error = item[1], item[2]
                 self._gif_queue = None
@@ -1149,11 +1221,14 @@ class ShotmillApp:
                     self.notify_saved('GIF saved', path)
                 else:
                     self.set_status('GIF could not be created')
+                if self._quitting:
+                    self.on_exit()
+                    return
 
     def pick_region(self):
         virtual = self.capture.virtual_geometry()
         image = self.capture.grab(virtual)
-        return select_region(self.root, image, virtual)
+        return self._select_region(image, virtual)
 
     def choose_record_region(self) -> None:
         if self.chk_region_var.get():
@@ -1168,6 +1243,8 @@ class ShotmillApp:
             self.start_recording()
 
     def start_recording(self) -> None:
+        if self._selection_open():
+            return
         if self._gif_control is not None:
             self.set_status('Stop the GIF recording first')
             return
@@ -1281,6 +1358,10 @@ class ShotmillApp:
             pass
         self.recorder.start()
 
+        stop_key = self.settings.hotkeys.get("toggle_record") or ""
+        self.indicator.stop_hint = ('Stop recording · ' + pretty_hotkey(stop_key)
+                                    if stop_key else 'Stop recording')
+
         if self._main_before_record != "hidden":
             self._hide_main_window()
 
@@ -1357,6 +1438,8 @@ class ShotmillApp:
 
     def _end_finalizing(self) -> None:
         self._finalizing = False
+        if self._quitting:
+            self.on_exit()
 
     def toggle_pause(self) -> None:
         if self.recorder is None or not self._record_started:
@@ -1413,17 +1496,19 @@ class ShotmillApp:
                 pass
 
     def _poll_ui_queue_fast(self) -> None:
-        try:
-            self._poll_ui_queue()
-        except Exception:
-            pass
+        # Schedule the next poll first: a queued action may open a window and
+        # wait for it, and Quit must still work meanwhile.
         try:
             self.root.after(60, self._poll_ui_queue_fast)
         except Exception:
             pass
+        try:
+            self._poll_ui_queue()
+        except Exception:
+            pass
 
     def _tick(self) -> None:
-        self._poll_ui_queue()
+        self.root.after(500, self._tick)
         self._poll_toast_queue()
         self._poll_gif_queue()
         control = self._gif_control
@@ -1440,9 +1525,9 @@ class ShotmillApp:
             self.set_status(f"{state} · {elapsed // 60:02d}:{elapsed % 60:02d}")
             self.indicator.update_state(elapsed, self.recorder.paused)
 
-        self.root.after(500, self._tick)
-
     def set_status(self, text: str) -> None:
+        if self._exiting:
+            return
         self.lbl_status.configure(text=text)
 
     def _pick_files(self) -> None:
@@ -1451,6 +1536,10 @@ class ShotmillApp:
             self.files_dir.set(path)
 
     def show_window(self) -> None:
+        if self._quitting:
+            # Opened again while the recording was being saved: stay.
+            self._quitting = False
+            self._apply_hotkeys()
         try:
             self._hidden = False
             self.root.deiconify()
@@ -1527,7 +1616,33 @@ class ShotmillApp:
             return
         self.on_exit()
 
+    def _save_before_quit(self) -> bool:
+        """Finish a running recording, with its sound, before Shotmill quits.
+
+        Returns False when there is nothing to wait for. Otherwise
+        _end_finalizing() or, for a GIF, _poll_gif_queue() calls on_exit()
+        again once the file is saved."""
+        if self.recorder is not None and self._record_started:
+            self._main_before_record = "hidden"
+            self.stop_recording()
+        gif = self._gif_control is not None and bool(self._gif_started)
+        if gif and not self._gif_control.stopped:
+            self.stop_gif()
+        if not self._finalizing and not gif:
+            return False
+        self._quitting = True
+        self._hidden = True
+        self.root.withdraw()
+        if self.hotkeys:
+            self.hotkeys.stop()
+        if self.shot_drawing is not None:
+            self.shot_drawing.close()
+        return True
+
     def on_exit(self) -> None:
+        if self._save_before_quit():
+            return
+        self._exiting = True
         try:
             self._save_now()
         except Exception:
@@ -1559,13 +1674,6 @@ class ShotmillApp:
             except Exception:
                 pass
             self.recorder = None
-        elif self._finalizing:
-            thread = getattr(self, "_finalize_thread", None)
-            if thread is not None:
-                try:
-                    thread.join(timeout=15.0)
-                except Exception:
-                    pass
         if self.hotkeys:
             self.hotkeys.stop()
         if self.tray:
@@ -1582,37 +1690,27 @@ class ShotmillApp:
             self.toast.close()
         except Exception:
             pass
-        drawing = getattr(self, "gif_drawing", None)
-        if drawing is not None:
-            try:
-                drawing.close()
-            except Exception:
-                pass
+        for name in ("gif_drawing", "shot_drawing"):
+            drawing = getattr(self, name, None)
+            if drawing is not None:
+                try:
+                    drawing.close()
+                except Exception:
+                    pass
         self.root.destroy()
 
     def run(self) -> None:
         self.root.mainloop()
 
 
-def run_selftest() -> int:
-    import tempfile
-
+def _selftest_capture(out_dir: Path, lines: list, require) -> None:
     from shotmill.core.recorder import FFMPEG
-
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
-
-    out_dir = Path(tempfile.gettempdir()) / "shotmill_selftest"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    lines = []
 
     capture = ScreenCapture()
     image = capture.grab(capture.virtual_geometry())
     shot = out_dir / "selftest.png"
     image.save(shot)
+    require("screenshot", image.convert("RGB").getbbox())
     lines.append(f"Screenshot: {shot} ({shot.stat().st_size} bytes, {image.size[0]}x{image.size[1]})")
     lines.append(f"Capture mode: {capture.mode.upper()}"
                  + (f" ({capture.dxgi_error})" if capture.mode != "dxgi" else ""))
@@ -1626,30 +1724,65 @@ def run_selftest() -> int:
     lines.append(f"Frames: {rec.frames}")
     if rec.error:
         lines.append(f"Recording error: {rec.error}")
+    # Four seconds at 15 fps.
+    require("video", not rec.error and rec.frames >= 45
+            and video.exists() and video.stat().st_size)
     if rec._audio and rec._audio.errors:
         lines.append(f"Audio errors: {rec._audio.errors}")
     lines.append(f"ffmpeg: {FFMPEG}")
+
+
+def run_selftest() -> int:
+    """Try the main functions and print a report. Returns 1 if one fails.
+
+    Missing audio devices and DXGI are only reported: a build server has
+    neither."""
+    import tempfile
+
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+    out_dir = Path(tempfile.gettempdir()) / "shotmill_selftest"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = []
+    failed = []
+
+    def require(name: str, ok: object) -> None:
+        if not ok:
+            failed.append(name)
+
+    try:
+        _selftest_capture(out_dir, lines, require)
+    except Exception as exc:
+        lines.append(f"Capture error: {exc}")
+        failed.append("capture")
 
     try:
         from PIL import Image
 
         from shotmill.core.gifexport import ffmpeg_gif_available, record_gif
 
-        vx, vy, vw, vh = capture.virtual_geometry()
+        vx, vy, vw, vh = ScreenCapture(use_dxgi=False).virtual_geometry()
         width = min(640, max(64, vw - 8))
         height = min(360, max(64, vh - 8))
         gif = record_gif((vx, vy, width, height), str(out_dir),
                          prefix="selftest_gif", seconds=2.0, fps=15)
         if gif is None:
             lines.append('GIF: not created')
+            failed.append("GIF")
         else:
             probe = Image.open(gif)
+            require("GIF", getattr(probe, 'n_frames', 1) > 1)
             lines.append(f"GIF: {gif.name} ({gif.stat().st_size} bytes, "
                          f"{getattr(probe, 'n_frames', 1)} frames, "
                          f"{probe.size[0]}x{probe.size[1]}, encoder="
                          f"{'ffmpeg' if ffmpeg_gif_available() else 'Pillow'})")
     except Exception as exc:
         lines.append(f"GIF error: {exc}")
+        failed.append("GIF")
     lines.append(f"Microphones: {list_microphones()}")
     lines.append(f"Audio output devices: {list_system_outputs()}")
 
@@ -1660,10 +1793,13 @@ def run_selftest() -> int:
 
         probe = Image.new("RGB", (64, 48), (12, 200, 90))
         ok = set_image(probe)
+        size = get_image_size()
         lines.append(f"Clipboard: write={'OK' if ok else 'no'}, "
-                     f"image size={get_image_size()}")
+                     f"image size={size}")
+        require("clipboard", ok and size == probe.size)
     except Exception as exc:
         lines.append(f"Clipboard error: {exc}")
+        failed.append("clipboard")
 
     try:
         from shotmill.core import theme as ui_theme
@@ -1685,9 +1821,11 @@ def run_selftest() -> int:
         lines.append(f"DejaVu fonts: registration={'OK' if registered else 'no'}, "
                      f"file={'present' if font_file else 'no'}, "
                      f"tk={', '.join(families) if families else 'not found'}")
+        require("fonts", registered and font_file)
         lines.append(f"Display scaling: {round(ui_theme.dpi_scale() * 100)}%")
     except Exception as exc:
         lines.append(f"Font error: {exc}")
+        failed.append("fonts")
 
     try:
         from shotmill.core.hotkeys import (MOD_ALT, MOD_CONTROL, GlobalHotkey,
@@ -1700,6 +1838,7 @@ def run_selftest() -> int:
         alive = bool(listener._listener is not None and listener._listener.is_alive())
         lines.append(f"Keyboard listener (pynput): {'OK' if alive else 'unavailable'}"
                      + (f", error: {listener.error}" if listener.error else ""))
+        require("keyboard listener", alive)
         listener.stop()
 
         hook = KeyboardHook(lambda vk, pressed: False)
@@ -1707,6 +1846,7 @@ def run_selftest() -> int:
         lines.append(f"Low-level hook (WH_KEYBOARD_LL): "
                      f"{'OK' if hook_ok else 'unavailable'}"
                      + (f", error: {hook.error}" if hook.error else ""))
+        require("low-level hook", hook_ok)
         hook.stop()
 
         probe = GlobalHotkey(0x7B, MOD_CONTROL | MOD_ALT, 0xB02)
@@ -1714,6 +1854,7 @@ def run_selftest() -> int:
         time.sleep(0.4)
         lines.append(f"System shortcut (RegisterHotKey): "
                      f"{'OK' if probe.registered else 'unavailable'}")
+        require("system shortcut", probe.registered)
         probe.stop()
 
         watcher = KeyWatcher()
@@ -1722,9 +1863,12 @@ def run_selftest() -> int:
         watch_alive = bool(watcher._thread is not None and watcher._thread.is_alive())
         lines.append(f"Keyboard polling (GetAsyncKeyState): "
                      f"{'OK' if watch_alive else 'unavailable'}")
+        require("keyboard polling", watch_alive)
         watcher.stop()
     except Exception as exc:
         lines.append(f"Shortcut error: {exc}")
+        failed.append("shortcuts")
+    lines.append(f"Result: {'FAILED: ' + ', '.join(failed) if failed else 'OK'}")
 
     report = "\n".join(lines)
     report_path = out_dir / "selftest.txt"
@@ -1733,7 +1877,7 @@ def run_selftest() -> int:
         print(report)
     except Exception:
         pass
-    return 0
+    return 1 if failed else 0
 
 
 def run_uninstall() -> int:
@@ -1752,17 +1896,33 @@ def run_uninstall() -> int:
     return 0
 
 
+def show_already_running() -> None:
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showinfo(APP_NAME, "Shotmill is already running. "
+                                  "Open it from its icon near the clock.",
+                        parent=root)
+    root.destroy()
+
+
 def main() -> None:
     if "--selftest" in sys.argv:
         raise SystemExit(run_selftest())
     if "--uninstall" in sys.argv:
         raise SystemExit(run_uninstall())
-    hold_app_mutex()
+    instance = SingleInstance()
+    if not instance.first:
+        # Started with Windows and by hand at once: nothing to show.
+        if "--minimized" not in sys.argv and not instance.show_running():
+            show_already_running()
+        return
     try:
         pip_integrate()
     except Exception:
         pass
-    ShotmillApp().run()
+    app = ShotmillApp()
+    instance.on_show(lambda: app.run_in_ui(app.show_window))
+    app.run()
 
 
 if __name__ == "__main__":

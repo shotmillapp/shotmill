@@ -42,6 +42,8 @@ def _prepare_api() -> None:
     user32.CloseClipboard.restype = wintypes.BOOL
     kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
     kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.restype = wintypes.HGLOBAL
     kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
     kernel32.GlobalLock.restype = wintypes.LPVOID
     kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
@@ -91,6 +93,7 @@ def set_image(image: Image.Image) -> bool:
     else:
         return False
 
+    handle = None
     try:
         user32.EmptyClipboard()
         handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
@@ -105,8 +108,12 @@ def set_image(image: Image.Image) -> bool:
             kernel32.GlobalUnlock(handle)
         if not user32.SetClipboardData(CF_DIB, handle):
             return False
+        # The clipboard owns the memory now.
+        handle = None
         return True
     finally:
+        if handle:
+            kernel32.GlobalFree(handle)
         user32.CloseClipboard()
 
 

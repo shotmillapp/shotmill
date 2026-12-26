@@ -37,10 +37,10 @@ APP_VERSION = "1.0.4"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 # Keep in sync with AppMutex in installer/shotmill.iss.
+# single_instance.py holds it while Shotmill runs.
 APP_MUTEX = "ShotmillRunning"
 
 _exe_name = f"{APP_NAME}.exe"
-_mutex_handle = None
 
 
 def install_dir() -> Path:
@@ -155,7 +155,10 @@ def make_shortcut(target: Path, link: Path, icon: Optional[Path] = None) -> bool
     lines.append("$s.Save()")
     try:
         link.parent.mkdir(parents=True, exist_ok=True)
-        result = hidden_run(["powershell", "-NoProfile", "-NonInteractive",
+        # The full path, so that no other powershell.exe is started.
+        powershell = Path(os.environ["SystemRoot"], "System32",
+                          "WindowsPowerShell", "v1.0", "powershell.exe")
+        result = hidden_run([str(powershell), "-NoProfile", "-NonInteractive",
                              "-Command", "; ".join(lines)],
                             capture_output=True, timeout=60)
         return result.returncode == 0 and link.exists()
@@ -198,19 +201,3 @@ def pip_cleanup(programs_dir: Optional[Path] = None,
         except OSError as exc:
             done.append(f"Could not remove {link}: {exc}")
     return done
-
-
-def hold_app_mutex(name: str = APP_MUTEX) -> bool:
-    """Mark Shotmill as running for the installer until the process exits."""
-    global _mutex_handle
-    if _mutex_handle:
-        return True
-    try:
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        kernel32.CreateMutexW.restype = ctypes.c_void_p
-        _mutex_handle = kernel32.CreateMutexW(None, False, name)
-        return bool(_mutex_handle)
-    except Exception:
-        return False

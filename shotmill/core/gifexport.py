@@ -15,29 +15,41 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from PIL import Image
 
 from .capture import ScreenCapture
 from .ffmpeg import FFMPEG
-from .process import hidden_popen, hidden_run
+from .process import hidden_popen, hidden_run, lower_priority
+from .recorder import Recorder
 
 Rect = Tuple[int, int, int, int]
 
+# Only for the Pillow fallback; FFmpeg uses a full palette.
 GIF_COLORS = 128
 
-PALETTE_SOURCE_WIDTH = 320
+# How many frames of the recording the palette is made from.
+PALETTE_FRAMES = 100
+# Larger frames are read with fewer pixels, which keep their exact colors.
+PALETTE_MAX_PIXELS = 600_000
+# Up to this size the temporary video keeps the color of every pixel.
+FULL_COLOR_MAX_PIXELS = 2560 * 1440
+# FFmpeg encodes a GIF on one core, so a long one is encoded in parts.
+MAX_PARTS = 6
+MIN_PART_FRAMES = 30
+PILLOW_MAX_PIXELS = 400_000_000
 
-PALETTE_SEED_FRAMES = 12
-PALETTE_SEED_SECONDS = 1.5
-PALETTE_SEED_MAX_PIXELS = 30_000_000
+
+class _Cancelled(Exception):
+    pass
 
 
 class GifControl:
@@ -104,183 +116,149 @@ class GifControl:
             return total
 
 
-class _FfmpegWriter:
-    def __init__(self, path: Path, width: int, height: int, fps: int) -> None:
-        self.path = path
-        self.width = width
-        self.height = height
+class _TempVideo(Recorder):
+    """The screen as an almost lossless video, the source of the GIF.
+
+    The palette must cover the whole recording, and a large GIF takes longer
+    to encode than to record, so the GIF is made afterwards."""
+
+    def __init__(self, region: Rect, fps: int, size: Tuple[int, int],
+                 output_dir: Path, prefix: str) -> None:
+        super().__init__(region=region, fps=fps, audio_mode="none",
+                         output_dir=output_dir, prefix=prefix)
         self.fps = fps
-        self._proc = None
-        self._errfile = None
-        self._palette_dir = None
-        self._seed = []
-        self._last_seed = None
-        self._seed_started = time.time()
-        self._seed_pixels = 0
-        self.count = 0
-        self.last_frame = None
+        self.size = size
 
-        self.pixels_per_frame = 0
+    def _target_size(self) -> Tuple[int, int]:
+        return self.size
 
-    def _palette_file(self, frames) -> Path:
-        small_w = max(2, min(PALETTE_SOURCE_WIDTH, self.width))
-        small_h = max(2, small_w * self.height // max(1, self.width))
-        merged = Image.new("RGB", (small_w * len(frames), small_h))
-        for index, frame in enumerate(frames):
-            merged.paste(frame.resize((small_w, small_h), Image.BILINEAR),
-                         (index * small_w, 0))
-        pal = merged.quantize(colors=GIF_COLORS, method=Image.MEDIANCUT)
-        colors = list(pal.getpalette() or [])
-        colors = colors[: GIF_COLORS * 3]
+    def _video_args(self) -> List[str]:
+        # H.264 keeps the color of 2x2 pixels as one value, which blurs small
+        # colored text. At twice the size every pixel keeps its own color.
+        width, height = self.size
+        if width * height <= FULL_COLOR_MAX_PIXELS:
+            width, height = width * 2, height * 2
+        else:
+            width, height = width + width % 2, height + height % 2
+        return ["-vf", f"scale={width}:{height}:flags=neighbor,format=yuv420p",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "6",
+                "-g", str(self.fps * 2)]
 
-        while len(colors) < GIF_COLORS * 3:
-            colors.append(0)
-        sheet = Image.new("RGB", (16, 16), (0, 0, 0))
-        for index in range(GIF_COLORS):
-            sheet.putpixel((index % 16, index // 16),
-                           tuple(colors[index * 3: index * 3 + 3]))
-        self._palette_dir = Path(tempfile.mkdtemp(prefix="shotmill_pal_"))
-        target = self._palette_dir / "palette.png"
-        sheet.save(target)
-        return target
+    def finish(self) -> Path:
+        self._finish_video()
+        self._capture.close()
+        if self.error or self.video_path is None or not self.video_path.exists():
+            raise RuntimeError("FFmpeg stopped during recording: "
+                               f"{self.error or 'no video'}")
+        return self.video_path
 
-    def _start(self) -> None:
-        exe = FFMPEG
-        palette = self._palette_file(self._seed)
-
-        self._errfile = tempfile.TemporaryFile()
-        self._proc = hidden_popen(
-            [exe, "-y", "-loglevel", "error", "-f", "rawvideo",
-             "-pix_fmt", "rgb24", "-s", f"{self.width}x{self.height}",
-             "-r", str(self.fps), "-i", "-", "-i", str(palette),
-             "-filter_complex",
-             "[0:v][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle",
-             "-loop", "0", str(self.path)],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._errfile)
-
-        try:
-            from .process import lower_priority
-
-            lower_priority(self._proc.pid)
-        except Exception:
-            pass
-        seed, self._seed = self._seed, []
-        self._seed_pixels = 0
-        for frame in seed:
-            self._send(frame)
-
-    def _send(self, image: Image.Image) -> None:
-        try:
-            self._proc.stdin.write(image.tobytes())
-        except (BrokenPipeError, OSError) as exc:
-            raise RuntimeError(f"FFmpeg stopped during recording: {exc}") from exc
-        self.count += 1
-        self.last_frame = image
-
-    def write(self, image: Image.Image) -> None:
-        if image.mode != "RGB":
-            image = image.convert("RGB")
-        if self._proc is None:
-            self._seed.append(image)
-            self._last_seed = image
-            self._seed_pixels += self.width * self.height
-            if (len(self._seed) >= PALETTE_SEED_FRAMES
-                    or time.time() - self._seed_started >= PALETTE_SEED_SECONDS
-                    or self._seed_pixels >= PALETTE_SEED_MAX_PIXELS):
-                self._start()
-            return
-        self._send(image)
-
-    def close(self, elapsed: float) -> None:
-        if self._proc is None:
-            if self._seed:
-                self._start()
-        if self._proc is None:
-            return
-        try:
-            self._proc.stdin.close()
-        except Exception:
-            pass
-
-        try:
-            code = self._proc.wait(timeout=120)
-        except Exception:
-            try:
-                self._proc.kill()
-                code = self._proc.wait(timeout=5)
-            except Exception:
-                code = -1
-        err = ""
-        try:
-            self._errfile.seek(0)
-            err = self._errfile.read().decode("utf-8", "replace")
-        except Exception:
-            pass
+    def discard(self) -> None:
+        self._finish_video()
+        self._capture.close()
         self._cleanup()
-        if code != 0:
-            raise RuntimeError(f"FFmpeg could not write the GIF: {err.strip()[:200]}")
 
-    def _cleanup(self) -> None:
-        try:
-            if self._errfile is not None:
-                self._errfile.close()
-        except Exception:
-            pass
-        self._errfile = None
-        if self._palette_dir is not None:
-            import shutil
 
+def _run_all(commands: List[List[str]], control: Optional[GifControl]) -> None:
+    """Run FFmpeg commands at the same time. Raise on an error or a cancel."""
+    running = []
+    try:
+        for command in commands:
+            errors = tempfile.TemporaryFile()
+            running.append((hidden_popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=errors), errors))
             try:
-                shutil.rmtree(self._palette_dir, ignore_errors=True)
+                lower_priority(running[-1][0].pid)
             except Exception:
                 pass
-            self._palette_dir = None
+        while any(proc.poll() is None for proc, _ in running):
+            if control is not None and control.cancelled:
+                raise _Cancelled()
+            time.sleep(0.02)
+        for proc, errors in running:
+            if proc.returncode != 0:
+                errors.seek(0)
+                text = errors.read().decode("utf-8", "replace").strip()
+                raise RuntimeError(f"FFmpeg could not write the GIF: {text[:200]}")
+    finally:
+        for proc, errors in running:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            errors.close()
 
-    def abort(self) -> None:
-        if self._proc is not None:
-            try:
-                self._proc.stdin.close()
-            except Exception:
-                pass
-            try:
-                self._proc.kill()
-                self._proc.wait(timeout=5)
-            except Exception:
-                pass
-        self._cleanup()
-        self._seed = []
-        try:
-            if self.path.exists():
-                self.path.unlink()
-        except Exception:
-            pass
+
+def palette_command(video: Path, palette: Path, size: Tuple[int, int],
+                    frames: int) -> List[str]:
+    step = max(1, frames // PALETTE_FRAMES)
+    width, height = size
+    while width * height > PALETTE_MAX_PIXELS:
+        width, height = width // 2, height // 2
+    return [FFMPEG, "-y", "-loglevel", "error", "-i", str(video), "-vf",
+            f"select=not(mod(n\\,{step})),scale={width}:{height}:flags=neighbor,"
+            "palettegen", "-frames:v", "1", str(palette)]
+
+
+def gif_command(video: Path, palette: Path, target: Path, size: Tuple[int, int],
+                fps: int, first: int, count: int) -> List[str]:
+    """Write count frames of the video, from the frame first, to a GIF."""
+    seek = ["-ss", f"{(first - 0.5) / fps:.6f}"] if first else []
+    return [FFMPEG, "-y", "-loglevel", "error", *seek, "-i", str(video),
+            "-i", str(palette), "-filter_complex",
+            f"[0:v]setpts=N/{fps}/TB,scale={size[0]}:{size[1]}:flags=neighbor[v];"
+            "[v][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle",
+            "-frames:v", str(count), "-r", str(fps), "-loop", "0", str(target)]
+
+
+def join_gifs(parts: List[Path], target: Path) -> None:
+    """Join GIFs of one size and one global palette, as gif_command writes them."""
+    head = b""
+    with open(target, "wb") as out:
+        for part in parts:
+            data = part.read_bytes()
+            # Header and screen description, the palette, the loop extension.
+            size = 13 + (3 << ((data[10] & 7) + 1) if data[10] & 0x80 else 0)
+            if data[size:size + 2] == b"\x21\xff":
+                size += 19
+            if data[-1:] != b"\x3b" or (head and data[:size] != head):
+                raise RuntimeError("the parts of the GIF do not match")
+            out.write(data[len(head):-1])
+            head = data[:size]
+        out.write(b"\x3b")
+
+
+def _convert(video: Path, target: Path, size: Tuple[int, int], fps: int,
+             frames: int, control: Optional[GifControl]) -> None:
+    folder = video.parent
+    palette = folder / "palette.png"
+    _run_all([palette_command(video, palette, size, frames)], control)
+    count = max(1, min(MAX_PARTS, (os.cpu_count() or 2) // 2,
+                       frames // MIN_PART_FRAMES))
+    edges = [frames * index // count for index in range(count + 1)]
+    parts = [folder / f"part{index}.gif" for index in range(count)]
+    _run_all([gif_command(video, palette, part, size, fps, first, last - first)
+              for part, first, last in zip(parts, edges, edges[1:])], control)
+    joined = folder / "joined.gif"
+    join_gifs(parts, joined)
+    joined.replace(target)
 
 
 class _PillowWriter:
-    def __init__(self, path: Path, width: int, height: int, fps: int) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
-        self.fps = fps
-        self.pixels_per_frame = width * height
-        self.count = 0
-        self.last_frame = None
         self.frames = []
 
     def write(self, image: Image.Image) -> None:
         self.frames.append(image.quantize(colors=GIF_COLORS, method=Image.FASTOCTREE))
-        self.count += 1
-        self.last_frame = image
 
     def close(self, elapsed: float) -> None:
         if not self.frames:
             raise RuntimeError('No frames captured')
 
-        duration = int(1000 * elapsed / len(self.frames))
-        duration = max(20, min(duration, int(1000 / self.fps)))
+        duration = max(20, int(1000 * elapsed / len(self.frames)))
         self.frames[0].save(self.path, save_all=True, append_images=self.frames[1:],
                             duration=duration, loop=0, optimize=True)
 
-    def abort(self) -> None:
-        self.frames = []
 
 _FFMPEG_GIF_OK: Optional[bool] = None
 
@@ -317,7 +295,8 @@ def record_gif(
     control: Optional[GifControl] = None,
     on_limit: Optional[Callable[[str], None]] = None,
     max_frames: int = 1800,
-    max_pixels: int = 400_000_000,
+    max_pixels: int = 1800 * 1920 * 1080,
+    on_saving: Optional[Callable[[], None]] = None,
 ) -> Optional[Path]:
     fps = max(1, min(30, int(fps)))
 
@@ -334,19 +313,69 @@ def record_gif(
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = folder / f"{prefix}_{stamp}.gif"
 
+    if ffmpeg_gif_available():
+        return _record_with_ffmpeg(region, path, prefix, seconds, fps,
+                                   (width, height), total_frames, on_progress,
+                                   control, on_limit, max_frames, max_pixels,
+                                   on_saving)
+    return _record_with_pillow(region, path, seconds, fps, (width, height),
+                               total_frames, on_progress, control, on_limit,
+                               max_frames, on_saving)
+
+
+def _record_with_ffmpeg(region, path, prefix, seconds, fps, size, total_frames,
+                        on_progress, control, on_limit, max_frames, max_pixels,
+                        on_saving) -> Optional[Path]:
+    video = _TempVideo(region, fps, size, path.parent, prefix)
+    max_frames = max(1, min(max_frames, max_pixels // (size[0] * size[1])))
+    try:
+        video.start()
+        while video.capturing:
+            if control is not None:
+                if control.stopped:
+                    break
+                if control.paused != video.paused:
+                    video.pause() if control.paused else video.resume()
+            if seconds and seconds > 0 and video.active_elapsed >= seconds:
+                break
+            if video.frames >= max_frames:
+                if on_limit:
+                    on_limit(f"recording limit reached ({max_frames // fps} s)")
+                break
+            if on_progress:
+                done = video.frames
+                on_progress(min(done, total_frames) if total_frames else done,
+                            total_frames)
+            time.sleep(0.02)
+        source = video.finish()
+        if control is not None and control.cancelled:
+            return None
+        if on_saving:
+            on_saving()
+        frames = min(video.frames, total_frames or max_frames, max_frames)
+        if not frames:
+            return None
+        _convert(source, path, size, fps, frames, control)
+        return path
+    except _Cancelled:
+        return None
+    finally:
+        video.discard()
+
+
+def _record_with_pillow(region, path, seconds, fps, size, total_frames,
+                        on_progress, control, on_limit, max_frames,
+                        on_saving) -> Optional[Path]:
+    """Used when FFmpeg can't write a GIF. All frames stay in memory."""
+    width, height = size
+    max_frames = max(1, min(max_frames, PILLOW_MAX_PIXELS // (width * height)))
     cap = ScreenCapture()
-    writer = None
-    pixels = 0
+    writer = _PillowWriter(path)
     started = time.time()
     next_at = started
 
     deadline = started + seconds if (seconds and seconds > 0) else None
     try:
-        if ffmpeg_gif_available():
-            writer = _FfmpegWriter(path, width, height, fps)
-        else:
-            writer = _PillowWriter(path, width, height, fps)
-        count = 0
         was_paused = False
         while True:
             if control is not None:
@@ -370,54 +399,25 @@ def record_gif(
             if img.width != width or img.height != height:
                 img = img.resize((width, height), Image.BILINEAR)
             writer.write(img)
-            count += 1
-            pixels += writer.pixels_per_frame
             if on_progress:
-                on_progress(writer.count, total_frames)
+                on_progress(len(writer.frames), total_frames)
 
-            if writer.count >= max_frames or pixels >= max_pixels:
+            if len(writer.frames) >= max_frames:
                 if on_limit:
-                    if writer.count >= max_frames:
-                        reason = f"recording limit reached ({writer.count // fps} s)"
-                    else:
-                        reason = "the frame buffer exceeded available memory"
-                    on_limit(reason)
+                    on_limit(f"recording limit reached ({max_frames // fps} s)")
                 break
 
             next_at += 1.0 / fps
             delay = next_at - time.time()
             if delay > 0:
                 time.sleep(delay)
-    except Exception:
-        if writer is not None:
-            try:
-                writer.abort()
-            except Exception:
-                pass
-        raise
     finally:
         cap.close()
 
-    if control is not None and control.cancelled:
-        try:
-            writer.abort()
-        except Exception:
-            pass
+    if (control is not None and control.cancelled) or not writer.frames:
         return None
-    if not count:
-        try:
-            writer.abort()
-        except Exception:
-            pass
-        return None
-
-    active = time.time() - started - (control.paused_seconds if control else 0.0)
-    try:
-        writer.close(active)
-    except Exception:
-        try:
-            writer.abort()
-        except Exception:
-            pass
-        raise
+    if on_saving:
+        on_saving()
+    writer.close(time.time() - started
+                 - (control.paused_seconds if control else 0.0))
     return path

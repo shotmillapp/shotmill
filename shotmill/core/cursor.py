@@ -20,7 +20,7 @@ import threading
 from ctypes import wintypes
 from typing import Optional, Tuple
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 Rect = Tuple[int, int, int, int]
 
@@ -86,11 +86,35 @@ _cached_image: Optional[Image.Image] = None
 _cached_hotspot: Tuple[int, int] = (0, 0)
 
 
+def _without_alpha(on_black: Image.Image, on_white: Image.Image) -> Image.Image:
+    """Build the cursor image for a cursor that has no alpha channel.
+
+    The text cursor and the cross are like that. Pixels that look the same on
+    both backgrounds are opaque; pixels that are white on black and black on
+    white invert the screen, and go to info["invert"] as a mask."""
+    black, white = on_black.convert("RGB"), on_white.convert("RGB")
+
+    def largest(image: Image.Image) -> Image.Image:
+        r, g, b = image.split()
+        return ImageChops.lighter(ImageChops.lighter(r, g), b)
+
+    image = black.copy()
+    image.putalpha(largest(ImageChops.difference(black, white))
+                   .point(lambda v: 0 if v else 255))
+    image.info["invert"] = (largest(ImageChops.subtract(black, white))
+                            .point(lambda v: 255 if v else 0))
+    return image
+
+
 def _render_cursor(hcursor) -> Tuple[Optional[Image.Image], Tuple[int, int]]:
     icon = ICONINFO()
     if not user32.GetIconInfo(hcursor, ctypes.byref(icon)):
         return None, (0, 0)
     hotspot = (int(icon.xHotspot), int(icon.yHotspot))
+    # GetIconInfo creates these bitmaps; the caller must delete them.
+    for handle in (icon.hbmMask, icon.hbmColor):
+        if handle:
+            gdi32.DeleteObject(ctypes.c_void_p(handle))
     screen_dc = user32.GetDC(None)
     mem_dc = None
     bitmap = None
@@ -122,8 +146,21 @@ def _render_cursor(hcursor) -> Tuple[Optional[Image.Image], Tuple[int, int]]:
                                  0, 0, 0, None, DI_NORMAL):
             return None, hotspot
         gdi32.GdiFlush()
-        raw = ctypes.string_at(bits, BUFFER * BUFFER * 4)
-        image = Image.frombytes("RGBA", (BUFFER, BUFFER), raw, "raw", "BGRA", 0, 1)
+        size = BUFFER * BUFFER * 4
+
+        def read() -> Image.Image:
+            return Image.frombytes("RGBA", (BUFFER, BUFFER),
+                                   ctypes.string_at(bits, size),
+                                   "raw", "BGRA", 0, 1)
+
+        image = read()
+        if image.getchannel("A").getextrema()[1] == 0:
+            ctypes.memset(bits, 0xFF, size)
+            if user32.DrawIconEx(mem_dc, MARGIN - hotspot[0],
+                                 MARGIN - hotspot[1], hcursor,
+                                 0, 0, 0, None, DI_NORMAL):
+                gdi32.GdiFlush()
+                image = _without_alpha(image, read())
         return image, hotspot
     except Exception:
         return None, hotspot
@@ -186,14 +223,23 @@ def draw_cursor(image: Image.Image,
         else:
             left, top = int(region[0]), int(region[1])
 
-        x = position[0] - left - hotspot[0]
-        y = position[1] - top - hotspot[1]
+        # The cursor image has its hotspot at (MARGIN, MARGIN).
+        x = position[0] - left - MARGIN
+        y = position[1] - top - MARGIN
         if x < -cursor.width or y < -cursor.height:
             return image
         if x >= image.width or y >= image.height:
             return image
+        # Draw on a copy: the caller may keep the image and reuse it as the
+        # next frame, and the cursor must not stay in it.
         if image.mode != "RGB":
             image = image.convert("RGB")
+        else:
+            image = image.copy()
+        invert = cursor.info.get("invert")
+        if invert is not None:
+            box = (x, y, x + cursor.width, y + cursor.height)
+            image.paste(ImageChops.invert(image.crop(box)), (x, y), invert)
         image.paste(cursor, (x, y), cursor)
         return image
     except Exception:
