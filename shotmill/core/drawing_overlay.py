@@ -48,13 +48,23 @@ WDA_EXCLUDEFROMCAPTURE = 0x11
 
 
 def exclude_from_capture(win) -> None:
-    try:
-        import ctypes
+    """Keep a window out of screenshots, videos and GIFs."""
+    def apply(event=None) -> None:
+        if event is not None and event.widget is not win:
+            return
+        try:
+            import ctypes
 
-        hwnd = int(win.wm_frame(), 16)
-        ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
-    except Exception:
-        pass
+            hwnd = int(win.wm_frame(), 16)
+            ctypes.windll.user32.SetWindowDisplayAffinity(
+                hwnd, WDA_EXCLUDEFROMCAPTURE)
+        except Exception:
+            pass
+
+    apply()
+    # Tk creates the real top-level window only when it is first shown.
+    win.bind("<Map>", apply, add="+")
+
 
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWA_BORDER_COLOR = 34
